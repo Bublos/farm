@@ -186,6 +186,11 @@ local function buildUI()
             root.Size=min and UDim2.fromOffset(360,46) or UDim2.fromOffset(360,460)
             minBtn.Text=min and "+" or "-"
         end)
+        -- Right Shift hides / shows the whole menu.
+        UIS.InputBegan:Connect(function(i,gpe)
+            if gpe then return end
+            if i.KeyCode==Enum.KeyCode.RightShift then root.Visible=not root.Visible end
+        end)
 
         local function row(h)
             local f=Instance.new("Frame"); f.Size=UDim2.new(1,0,0,h or 52); f.BackgroundColor3=C.panel
@@ -816,10 +821,11 @@ local function queueZones()
 end
 local function eligibleQueue(zone)
     if not zone or not zone:IsDescendantOf(workspace) then return false end
-    -- When Nightmare is selected, allow every pad (incl. dedicated Nightmare pads);
-    -- otherwise keep excluding Nightmare pads so normal/hard runs are unaffected.
-    if config.difficulty=="Nightmare" then return true end
-    return zone:GetAttribute("Bereich")~="Nightmare" and zone:GetAttribute("AnzeigeSchwierigkeit")~="Nightmare"
+    -- Nightmare uses its own entrance pads (tagged Bereich/AnzeigeSchwierigkeit == "Nightmare").
+    -- When Nightmare is selected, ONLY those pads are valid; otherwise ONLY non-Nightmare pads.
+    local isNightmare=zone:GetAttribute("Bereich")=="Nightmare" or zone:GetAttribute("AnzeigeSchwierigkeit")=="Nightmare"
+    if config.difficulty=="Nightmare" then return isNightmare end
+    return not isNightmare
 end
 local function findLobbyEntrance(root)
     local zones=queueZones()
@@ -1119,6 +1125,18 @@ local function gongTick()
         end
     end
 end
+-- Spam the G key every 0.5s while the hover autofarm is running in a battle.
+local lastG=0
+local VIM=game:GetService("VirtualInputManager")
+local function gTick()
+    if not active("farm") or not inGame() or endState then return end
+    if os.clock()-lastG<0.5 then return end
+    lastG=os.clock()
+    pcall(function()
+        VIM:SendKeyEvent(true,Enum.KeyCode.G,false,game)
+        VIM:SendKeyEvent(false,Enum.KeyCode.G,false,game)
+    end)
+end
 local function attr(n) return workspace:GetAttribute(n) end
 local function show(v) return v==nil and "—" or tostring(v) end
 local function updateStats()
@@ -1150,6 +1168,7 @@ connect(Run.Heartbeat,function()
     if not ok then pcall(function() combatMessage("Movement error: "..tostring(err)) end) end
     local combatOK,combatErr=pcall(combatTick)
     if not combatOK then release(); pcall(function() combatMessage("Combat error: "..tostring(err)) end) end
+    pcall(gTick)
 end)
 uiReady=true
 save()
