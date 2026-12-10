@@ -1,4 +1,4 @@
--- S0ftKillz | Zombie Castle Defense v9 - combat reliability (4.7k RPM + Skip All)
+-- S0ftKillz | Zombie Castle Defense v9 - combat reliability (Max 4.7k+ RPM + Skip All + 0.5s Gong)
 local selfSource, transferredSettings = ...
 if not game:IsLoaded() then game.Loaded:Wait() end
 -- Gaara UI. Use only where automation is permitted.
@@ -875,7 +875,7 @@ local function combatTick()
     local tool=weapon()
     if not tool then
         release()
-        if active("equip") and os.clock()-lastEquip>.2 then
+        if active("equip") and os.clock()-lastEquip>.1 then
             lastEquip=os.clock()
             local bp=me:FindFirstChildOfClass("Backpack")
             if bp then for _,t in ipairs(bp:GetChildren()) do if isWeapon(t) then h:EquipTool(t); break end end end
@@ -886,7 +886,7 @@ local function combatTick()
     local cam=workspace.CurrentCamera
     if not cam then release(); combatMessage("Waiting for camera"); return end
     if active("farm") then
-        if not valid(locked) or not farmGoal or os.clock()-lastPlan>.05 then
+        if not valid(locked) or not farmGoal or os.clock()-lastPlan>.01 then
             lastPlan=os.clock()
             locked,farmGoal,chosen=selectFarm(root,ch,tool)
         end
@@ -925,14 +925,14 @@ local function combatTick()
         local ok,err=pcall(tool.Activate,tool)
         if not ok then combatMessage("Weapon activation failed: "..tostring(err)); return end
         held=tool; lastPulse=now
-    elseif tool:GetAttribute("_reloading")~=true and now-lastPulse>.03 and now-lastAmmoChange>.03 then
+    elseif tool:GetAttribute("_reloading")~=true and now-lastPulse>.01 then
         lastPulse=now
         pcall(held.Deactivate,held); pcall(held.Activate,held)
     end
     combatMessage((tool:GetAttribute("_reloading")==true and "Reloading | " or "Attacking | ")..chosen.Parent.Name.." | ammo "..tostring(ammo or "?"))
 end
 local function gongTick()
-    if not active("gong") or not inGame() or endState or workspace:GetAttribute("RundeGongStumm")~=false or os.clock()-lastGong<3 then return end
+    if not active("gong") or not inGame() or endState or workspace:GetAttribute("RundeGongStumm")~=false or os.clock()-lastGong<0.5 then return end
     local g=nearestGong()
     if g then
         local root,h=rootPart()
@@ -975,7 +975,7 @@ connect(Run.Heartbeat,function()
     local ok,err=pcall(movementTick)
     if not ok then pcall(function() combatMessage("Movement error: "..tostring(err)) end) end
     local combatOK,combatErr=pcall(combatTick)
-    if not combatOK then release(); pcall(function() combatMessage("Combat error: "..tostring(combatErr)) end) end
+    if not combatOK then release(); pcall(function() combatMessage("Combat error: "..tostring(err)) end) end
 end)
 info("Lobby Loop","Manual execution always starts with toggles OFF. Auto execute restores active toggles only on server continuation.")
 uiReady=true
