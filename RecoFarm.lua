@@ -414,10 +414,15 @@ local function toggle(page,key,name,desc)
 end
 local function setToggle(key,v) enabled[key]=v; if controls[key] then controls[key]:Set(v,true) end; save() end
 local function on(key) return uiReady and enabled[key]==true end
+-- Raid autofarm is active only while a raid is actually in progress (its own game mode).
+local function raidFarming() return on("raidfarm") and workspace:GetAttribute("RaidZustand")=="Kampf" end
 local function active(key)
     return on(key) or (on("loop") and (key=="farm" or key=="shoot" or key=="equip" or key=="gong"))
         or (on("farm") and (key=="shoot" or key=="equip"))
+        or (raidFarming() and (key=="shoot" or key=="equip"))
 end
+-- The flying hover-farm pipeline engages for normal farming AND raid farming.
+local function farmEngaged() return active("farm") or raidFarming() end
 local function slider(page,key,name,min,max)
     tabs[page]:AddSlider({Name=name,Min=min,Max=max,Default=config[key],Flag=key,Callback=function(v) config[key]=v; if key=="level" then pendingWorld,pendingLevel=nil,nil end; save() end})
 end
@@ -524,28 +529,33 @@ local function visible(p)
     local cam=workspace.CurrentCamera
     return cam~=nil and shotHits(cam.CFrame.Position,p,weapon())
 end
--- Enemy containers. "Zombies" holds normal waves; "RaidKampf" holds raid bosses.
-local ENEMY_FOLDERS={"Zombies","RaidKampf"}
+-- Normal enemies: the regular wave zombies in workspace.Zombies. (Raid bosses live in
+-- workspace.RaidKampf and are handled separately by the raid aim feature below.)
 local function zombieList(root)
+    local folder=workspace:FindFirstChild("Zombies")
     local list={}
-    if not root then return list end
-    for _,fname in ipairs(ENEMY_FOLDERS) do
-        local folder=workspace:FindFirstChild(fname)
-        if folder then
-            for _,z in ipairs(folder:GetChildren()) do
-                if z:IsA("Model") then
-                    local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
-                    if p and p:IsA("BasePart") and valid(p) then
-                        -- Outside the normal Zombies folder, require a living Humanoid so we
-                        -- only lock onto real enemies (the raid boss), not arena props.
-                        local okEnemy=(fname=="Zombies")
-                        if not okEnemy then
-                            local hum=z:FindFirstChildOfClass("Humanoid")
-                            okEnemy=hum~=nil and hum.Health>0
-                        end
-                        if okEnemy then table.insert(list,{part=p,distance=(p.Position-root.Position).Magnitude}) end
-                    end
-                end
+    if not (folder and root) then return list end
+    for _,z in ipairs(folder:GetChildren()) do
+        if z:IsA("Model") then
+            local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
+            if p and p:IsA("BasePart") and valid(p) then table.insert(list,{part=p,distance=(p.Position-root.Position).Magnitude}) end
+        end
+    end
+    table.sort(list,function(a,b) return a.distance<b.distance end)
+    return list
+end
+-- Raid enemies: everything alive in workspace.RaidKampf (boss + its RaidDiener minions),
+-- so the raid autofarm can clear the whole raid, not just the boss.
+local function raidList(root)
+    local folder=workspace:FindFirstChild("RaidKampf")
+    local list={}
+    if not (folder and root) then return list end
+    for _,z in ipairs(folder:GetChildren()) do
+        if z:IsA("Model") then
+            local hum=z:FindFirstChildOfClass("Humanoid")
+            local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
+            if hum and hum.Health>0 and p and p:IsA("BasePart") and valid(p) then
+                table.insert(list,{part=p,distance=(p.Position-root.Position).Magnitude})
             end
         end
     end
@@ -576,6 +586,29 @@ local function targetLoose()
     local list=zombieList(root)
     if list[1] then return aimPartLoose(list[1].part.Parent) end
     return nil
+end
+-- Raid aim: target ONLY the raid boss. Boss models live in workspace.RaidKampf; the boss
+-- is the model whose name contains "Boss" (its minions are named "RaidDiener" and are
+-- deliberately ignored). Uses the strict shot part if available, else a geometric lock.
+local function raidBossTarget()
+    local root=rootPart(); if not root then return nil end
+    local folder=workspace:FindFirstChild("RaidKampf")
+    if not folder then return nil end
+    local best,bestDist
+    for _,z in ipairs(folder:GetChildren()) do
+        if z:IsA("Model") and string.find(string.lower(z.Name),"boss",1,true) then
+            local hum=z:FindFirstChildOfClass("Humanoid")
+            local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
+            if hum and hum.Health>0 and p and p:IsA("BasePart") and valid(p) then
+                local d=(p.Position-root.Position).Magnitude
+                if not bestDist or d<bestDist then best,bestDist=z,d end
+            end
+        end
+    end
+    if not best then return nil end
+    local cam=workspace.CurrentCamera; local tool=weapon()
+    if cam then local p=aimPart(best,cam.CFrame.Position,tool); if p then return p end end
+    return aimPartLoose(best)
 end
 local chosen,locked,farmGoal=nil,nil,nil
 local lastPlan=0
@@ -620,7 +653,7 @@ local function planFor(p,root,ch,tool)
     end
 end
 local function selectFarm(root,ch,tool)
-    local candidates=zombieList(root)
+    local candidates=raidFarming() and raidList(root) or zombieList(root)
     if valid(locked) then
         local pos,p=planFor(locked,root,ch,tool)
         if pos then return locked,pos,p end
@@ -668,7 +701,7 @@ local function movementTick()
         if speedHumanoid~=h then restoreSpeed(); speedHumanoid=h; speedOriginal=h.WalkSpeed end
         h.WalkSpeed=config.speed
     elseif speedHumanoid then restoreSpeed() end
-    if active("farm") and inGame() and not endState and valid(locked) and farmGoal then
+    if farmEngaged() and inGame() and not endState and valid(locked) and farmGoal then
         local pos=farmGoal
         local flat=Vector3.new(locked.Position.X,pos.Y,locked.Position.Z)
         if (root.Position-pos).Magnitude>2 then
@@ -680,7 +713,7 @@ local function movementTick()
         root.AssemblyAngularVelocity=Vector3.zero
         return
     end
-    if active("farm") and inGame() then
+    if farmEngaged() and inGame() then
         if flightPart then clearFlight() end
         return
     end
@@ -707,7 +740,7 @@ end
 local renderName=ID.."_Aim"
 Run:UnbindFromRenderStep(renderName)
 Run:BindToRenderStep(renderName,Enum.RenderPriority.Last.Value-1,function(dt)
-    if not alive or not inGame() or not (on("aim") or active("farm") or active("shoot")) or not valid(chosen) then return end
+    if not alive or not inGame() or not (on("aim") or on("raidaim") or active("farm") or active("shoot")) or not valid(chosen) then return end
     local cam=workspace.CurrentCamera
     if cam and (cam.CFrame.Position-chosen.Position).Magnitude>.1 then
         cam.CFrame=CFrame.lookAt(cam.CFrame.Position,chosen.Position)
@@ -780,6 +813,7 @@ config.quickKey=controls.quickKey:Get()
 toggle("Autofarm","loop","Full gameplay loop (teleport + hover autofarm)")
 slider("Autofarm","height","Hover height",10,70)
 toggle("Autofarm","autowave","Auto wave (spam G)")
+toggle("Autofarm","raidfarm","Raid autofarm (hover + farm the raid)")
 drop("Autofarm","world","Starting world",{"Welt1","Welt2","Welt3","Welt4","Welt5","Welt6","Welt7","Welt8"})
 slider("Autofarm","level","Starting stage",1,10)
 drop("Autofarm","difficulty","Difficulty",{"Normal","Hard","Nightmare"})
@@ -800,6 +834,7 @@ button("Autofarm","Clear saved lobby entrance",function() config.lobbyPoint=nil;
 status=info("Autofarm",continued and "Resuming your selected settings..." or "Idle | choose settings, then enable Full gameplay loop")
 -- ===== Aim folder =====
 toggle("Aim","aim","Visible aim lock")
+toggle("Aim","raidaim","Raid aim lock (boss only)")
 toggle("Aim","silent","Silent aim (normal shot redirect)")
 info("Aim",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
 -- ===== Movement folder =====
@@ -1199,7 +1234,7 @@ local function resetCombat()
     release()
 end
 local function combatTick()
-    if not (active("farm") or active("shoot") or on("aim") or on("silent") or active("equip")) then
+    if not (active("farm") or active("shoot") or on("aim") or on("raidaim") or on("raidfarm") or on("silent") or active("equip")) then
         resetCombat(); combatMessage("Idle | enable autofarm or auto shoot"); return
     end
     if not inGame() or endState then resetCombat(); combatMessage("Waiting for battle"); return end
@@ -1220,7 +1255,7 @@ local function combatTick()
     if me:GetAttribute("WaffeBereit")==false then release(); combatMessage("Weapon controller loading"); return end
     local cam=workspace.CurrentCamera
     if not cam then release(); combatMessage("Waiting for camera"); return end
-    if active("farm") then
+    if farmEngaged() then
         if not valid(locked) or not farmGoal or os.clock()-lastPlan>.01 then
             lastPlan=os.clock()
             locked,farmGoal,chosen=selectFarm(root,ch,tool)
@@ -1242,7 +1277,11 @@ local function combatTick()
         end
     else
         locked,farmGoal=nil,nil
-        chosen=target(true) or (on("aim") and targetLoose()) or nil
+        local c=nil
+        if on("raidaim") then c=raidBossTarget() end                       -- raid: boss only
+        if not c and on("aim") then c=target(true) or targetLoose() end    -- normal enemies
+        if not c and on("silent") then c=target(true) end
+        chosen=c
     end
     if not chosen then release(); combatMessage("Waiting for visible zombies"); return end
     if not active("shoot") then release(); combatMessage("Tracking "..chosen.Parent.Name.." | auto shoot off"); return end
