@@ -51,6 +51,8 @@ if not continued then
         pcall(function() if isfile(configFile) then restored=applySettings(readfile(configFile),false) end end)
     end
 end
+-- Auto execute + restore configs is ON by default, so settings resume after teleports.
+if enabled.autoExecute==nil then enabled.autoExecute=true end
 local function snapshot()
     return Http:JSONEncode({config=config,enabled=enabled})
 end
