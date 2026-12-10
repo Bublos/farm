@@ -1,4 +1,4 @@
--- S0ftKillz | Zombie Castle Defense v9 - combat reliability (4.7k RPM optimized)
+-- S0ftKillz | Zombie Castle Defense v9 - combat reliability (4.7k RPM + Skip All)
 local selfSource, transferredSettings = ...
 if not game:IsLoaded() then game.Loaded:Wait() end
 -- Gaara UI. Use only where automation is permitted.
@@ -471,6 +471,52 @@ listen("Runde","Ende",function(event,data)
     if event=="Start" and type(data)=="table" and not menuVisible() then endState=data; voted=false; endAt=os.clock(); lastVoteAt=0; waitingAction=nil; lobbyReadyAt=nil; menuState=nil
     elseif event=="Schliessen" then endState=nil; voted=false; waitingAction=nil; lobbyReadyAt=nil end
 end)
+local function isGuiVisible(obj)
+    local node=obj
+    while node and node~=pg do
+        if node:IsA("LayerCollector") then
+            if not node.Enabled then return false end
+        elseif node:IsA("GuiObject") then
+            if not node.Visible then return false end
+        end
+        node=node.Parent
+    end
+    return true
+end
+local function clickButton(btn)
+    if type(firesignal)=="function" then
+        for _,sig in ipairs({"Activated","MouseButton1Click","MouseButton1Down","MouseButton1Up"}) do
+            local ok,s=pcall(function() return btn[sig] end)
+            if ok and s then pcall(firesignal,s) end
+        end
+    end
+    if type(btn.Activate)=="function" then pcall(btn.Activate,btn) end
+end
+local lastSkipAt=0
+local function skipAllTick()
+    if not (on("loop") or on("lobby") or on("retry") or on("next") or on("replay")) then return end
+    if os.clock()-lastSkipAt<0.5 then return end
+    for _,inst in ipairs(pg:GetDescendants()) do
+        if inst:IsA("GuiButton") and inst~=gui and not inst:IsDescendantOf(gui) and isGuiVisible(inst) then
+            local match=string.lower(inst.Name):find("skip all",1,true)~=nil
+            if not match and (inst:IsA("TextButton")) and string.lower(inst.Text):find("skip all",1,true) then
+                match=true
+            end
+            if not match then
+                for _,child in ipairs(inst:GetDescendants()) do
+                    if child:IsA("TextLabel") and child.Visible and string.lower(child.Text):find("skip all",1,true) then
+                        match=true; break
+                    end
+                end
+            end
+            if match then
+                lastSkipAt=os.clock()
+                clickButton(inst)
+                return
+            end
+        end
+    end
+end
 local function roundLocation(d)
     local n=tonumber(d.WeltNummer)
     local w=n and n>=1 and n<=8 and n%1==0 and ("Welt"..n) or lastSelectedWorld or config.world
@@ -952,6 +998,7 @@ end
 task.spawn(function()
     while alive do
         pcall(stateTick)
+        pcall(skipAllTick)
         pcall(finishRound)
         local ok,err=pcall(lobbyTick)
         if not ok and (on("loop") or on("start")) then pcall(function() status:Set("Lobby error: "..tostring(err)) end) end
