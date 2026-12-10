@@ -21,7 +21,7 @@ if type(env[ID])=="function" then pcall(env[ID]) end
 local alive=true
 local connections={}
 local function connect(signal,fn) local c=signal:Connect(fn); table.insert(connections,c); return c end
-local config={speed=32,flySpeed=55,height=22,flyKey="F",nrSens=45,world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
+local config={speed=32,flySpeed=55,height=22,flyKey="F",nrPixels=3,nrTiming=15,world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
 local enabled={}
 local uiReady=false
 local pendingWorld,pendingLevel=nil,nil
@@ -166,12 +166,22 @@ local function buildUI()
         -- X fully closes the script (destroying the GUI fires gui.Destroying -> shutdown).
         closeBtn.MouseButton1Click:Connect(function() pcall(function() sg:Destroy() end) end)
 
-        local body=Instance.new("ScrollingFrame")
-        body.Name="Body"; body.Position=UDim2.fromOffset(0,46); body.Size=UDim2.new(1,0,1,-46)
-        body.BackgroundTransparency=1; body.BorderSizePixel=0; body.ScrollBarThickness=3; body.ScrollBarImageColor3=C.accent
-        body.CanvasSize=UDim2.new(0,0,0,0); body.AutomaticCanvasSize=Enum.AutomaticSize.Y; body.Parent=root
-        local list=Instance.new("UIListLayout"); list.Padding=UDim.new(0,9); list.SortOrder=Enum.SortOrder.LayoutOrder; list.Parent=body
-        local bpad=Instance.new("UIPadding"); bpad.PaddingLeft=UDim.new(0,12); bpad.PaddingRight=UDim.new(0,12); bpad.PaddingTop=UDim.new(0,12); bpad.PaddingBottom=UDim.new(0,12); bpad.Parent=body
+        -- Content holds the tab bar + the pages (hidden together when minimized).
+        local content=Instance.new("Frame")
+        content.Name="Content"; content.Position=UDim2.fromOffset(0,46); content.Size=UDim2.new(1,0,1,-46)
+        content.BackgroundTransparency=1; content.Parent=root
+
+        local tabBar=Instance.new("ScrollingFrame")
+        tabBar.Name="Tabs"; tabBar.Size=UDim2.new(1,0,0,36); tabBar.BackgroundTransparency=1; tabBar.BorderSizePixel=0
+        tabBar.ScrollBarThickness=0; tabBar.ScrollingDirection=Enum.ScrollingDirection.X
+        tabBar.CanvasSize=UDim2.new(0,0,0,0); tabBar.AutomaticCanvasSize=Enum.AutomaticSize.X; tabBar.Parent=content
+        local tabLayout=Instance.new("UIListLayout"); tabLayout.FillDirection=Enum.FillDirection.Horizontal
+        tabLayout.Padding=UDim.new(0,6); tabLayout.VerticalAlignment=Enum.VerticalAlignment.Center
+        tabLayout.SortOrder=Enum.SortOrder.LayoutOrder; tabLayout.Parent=tabBar
+        local tabPad=Instance.new("UIPadding"); tabPad.PaddingLeft=UDim.new(0,12); tabPad.PaddingRight=UDim.new(0,12); tabPad.Parent=tabBar
+
+        local pages=Instance.new("Frame")
+        pages.Name="Pages"; pages.Position=UDim2.fromOffset(0,40); pages.Size=UDim2.new(1,0,1,-40); pages.BackgroundTransparency=1; pages.Parent=content
 
         local dragging,dragStart,startPos=false,nil,nil
         bar.InputBegan:Connect(function(i)
@@ -188,7 +198,7 @@ local function buildUI()
         end)
         local min=false
         minBtn.MouseButton1Click:Connect(function()
-            min=not min; body.Visible=not min; bg.Visible=not min
+            min=not min; content.Visible=not min; bg.Visible=not min
             root.Size=min and UDim2.fromOffset(360,46) or UDim2.fromOffset(360,460)
             minBtn.Text=min and "+" or "-"
         end)
@@ -198,18 +208,26 @@ local function buildUI()
             if i.KeyCode==Enum.KeyCode.RightShift then root.Visible=not root.Visible end
         end)
 
-        local function row(h)
+        local function row(parent,h)
             local f=Instance.new("Frame"); f.Size=UDim2.new(1,0,0,h or 52); f.BackgroundColor3=C.panel
-            f.BackgroundTransparency=0.1; f.BorderSizePixel=0; f.Parent=body; corner(f,10); stroke(f,C.accentDim,1); return f
+            f.BackgroundTransparency=0.1; f.BorderSizePixel=0; f.Parent=parent; corner(f,10); stroke(f,C.accentDim,1); return f
         end
 
         local Window={Gui=sg}
-        local T={}
-        function Window:CreateTab() return T end
+        local tabButtons,tabCount={},0
+        local function selectPage(page)
+            for p,b in pairs(tabButtons) do
+                p.Visible=(p==page)
+                b.BackgroundColor3=(p==page) and C.accent or C.track
+                b.TextColor3=(p==page) and Color3.fromRGB(18,10,14) or C.text
+            end
+        end
 
+        local function makeTab(page)
+        local T={}
         function T:AddToggle(o)
             local hasDesc=o.Desc~=nil
-            local f=row(hasDesc and 62 or 52)
+            local f=row(page,hasDesc and 62 or 52)
             local name=Instance.new("TextLabel"); name.BackgroundTransparency=1
             name.Position=UDim2.fromOffset(14,hasDesc and 9 or 0)
             name.Size=hasDesc and UDim2.new(1,-78,0,22) or UDim2.new(1,-78,1,0)
@@ -237,7 +255,7 @@ local function buildUI()
         end
 
         function T:AddSlider(o)
-            local f=row(58)
+            local f=row(page,58)
             local name=Instance.new("TextLabel"); name.BackgroundTransparency=1; name.Position=UDim2.fromOffset(14,8); name.Size=UDim2.new(1,-78,0,20)
             name.Font=Enum.Font.GothamMedium; name.TextSize=15; name.TextColor3=C.text; name.TextXAlignment=Enum.TextXAlignment.Left; name.Text=o.Name or ""; name.Parent=f
             local val=Instance.new("TextLabel"); val.BackgroundTransparency=1; val.Position=UDim2.new(1,-58,0,8); val.Size=UDim2.fromOffset(44,20)
@@ -265,10 +283,10 @@ local function buildUI()
         end
 
         function T:AddDropdown(o)
-            local f=row(52)
+            local f=row(page,52)
             local name=Instance.new("TextLabel"); name.BackgroundTransparency=1; name.Position=UDim2.fromOffset(14,0); name.Size=UDim2.new(0.42,-14,1,0)
             name.Font=Enum.Font.GothamMedium; name.TextSize=15; name.TextColor3=C.text; name.TextXAlignment=Enum.TextXAlignment.Left; name.Text=o.Name or ""; name.Parent=f
-            local btn=Instance.new("TextButton"); btn.Size=UDim2.new(0.58,-24,0,32); btn.Position=UDim2.new(0.42,10,0.5,-16)
+            local btn=Instance.new("TextButton"); btn.Size=UDim2.new(0.58,-24,0,32); btn.Position=UDim2.new(0.42,10,0.5,-16) -- dropdown value
             btn.BackgroundColor3=C.track; btn.Font=Enum.Font.GothamMedium; btn.TextSize=14; btn.TextColor3=C.text; btn.AutoButtonColor=true; btn.Parent=f; corner(btn,8); stroke(btn,C.stroke,1)
             local value=o.Default or (o.Options and o.Options[1])
             local ctl={}
@@ -297,7 +315,7 @@ local function buildUI()
         end
 
         function T:AddKeybind(o)
-            local f=row(52)
+            local f=row(page,52)
             local name=Instance.new("TextLabel"); name.BackgroundTransparency=1; name.Position=UDim2.fromOffset(14,0); name.Size=UDim2.new(1,-120,1,0)
             name.Font=Enum.Font.GothamMedium; name.TextSize=15; name.TextColor3=C.text; name.TextXAlignment=Enum.TextXAlignment.Left; name.Text=o.Name or ""; name.Parent=f
             local btn=Instance.new("TextButton"); btn.Size=UDim2.fromOffset(86,30); btn.Position=UDim2.new(1,-100,0.5,-15)
@@ -317,7 +335,7 @@ local function buildUI()
         end
 
         function T:AddLabel(text)
-            local f=row(0); f.Size=UDim2.new(1,0,0,0); f.AutomaticSize=Enum.AutomaticSize.Y; f.BackgroundTransparency=0.4
+            local f=row(page,0); f.Size=UDim2.new(1,0,0,0); f.AutomaticSize=Enum.AutomaticSize.Y; f.BackgroundTransparency=0.4
             local lbl=Instance.new("TextLabel"); lbl.BackgroundTransparency=1; lbl.Position=UDim2.fromOffset(12,0); lbl.Size=UDim2.new(1,-24,0,0)
             lbl.AutomaticSize=Enum.AutomaticSize.Y; lbl.Font=Enum.Font.Gotham; lbl.TextSize=13; lbl.TextColor3=C.sub
             lbl.TextXAlignment=Enum.TextXAlignment.Left; lbl.TextWrapped=true; lbl.Text=tostring(text or ""); lbl.Parent=f
@@ -326,11 +344,31 @@ local function buildUI()
         end
 
         function T:AddButton(o)
-            local f=row(44); f.BackgroundColor3=C.accentDim
+            local f=row(page,44); f.BackgroundColor3=C.accentDim
             local btn=Instance.new("TextButton"); btn.BackgroundTransparency=1; btn.Size=UDim2.fromScale(1,1); btn.Text=o.Name or ""
             btn.Font=Enum.Font.GothamBold; btn.TextSize=15; btn.TextColor3=C.text; btn.Parent=f
             btn.MouseButton1Click:Connect(function() if o.Callback then o.Callback() end end)
             local ctl={}; function ctl:Set() end; return ctl
+        end
+        return T
+        end
+
+        function Window:CreateTab(name)
+            local page=Instance.new("ScrollingFrame")
+            page.Name=tostring(name or "Tab"); page.Size=UDim2.fromScale(1,1); page.BackgroundTransparency=1; page.BorderSizePixel=0
+            page.ScrollBarThickness=3; page.ScrollBarImageColor3=C.accent; page.CanvasSize=UDim2.new(0,0,0,0)
+            page.AutomaticCanvasSize=Enum.AutomaticSize.Y; page.Visible=false; page.Parent=pages
+            local pl=Instance.new("UIListLayout"); pl.Padding=UDim.new(0,9); pl.SortOrder=Enum.SortOrder.LayoutOrder; pl.Parent=page
+            local pp=Instance.new("UIPadding"); pp.PaddingLeft=UDim.new(0,12); pp.PaddingRight=UDim.new(0,12); pp.PaddingTop=UDim.new(0,10); pp.PaddingBottom=UDim.new(0,12); pp.Parent=page
+            local btn=Instance.new("TextButton"); btn.AutomaticSize=Enum.AutomaticSize.X; btn.Size=UDim2.new(0,0,0,28)
+            btn.BackgroundColor3=C.track; btn.TextColor3=C.text; btn.Font=Enum.Font.GothamMedium; btn.TextSize=14; btn.Text=tostring(name or "Tab"); btn.AutoButtonColor=false; btn.Parent=tabBar
+            corner(btn,8); stroke(btn,C.accentDim,1)
+            local bp=Instance.new("UIPadding"); bp.PaddingLeft=UDim.new(0,14); bp.PaddingRight=UDim.new(0,14); bp.Parent=btn
+            tabButtons[page]=btn
+            btn.MouseButton1Click:Connect(function() selectPage(page) end)
+            tabCount=tabCount+1
+            if tabCount==1 then selectPage(page) end
+            return makeTab(page)
         end
 
         local nh=Instance.new("Frame"); nh.AnchorPoint=Vector2.new(1,1); nh.Position=UDim2.new(1,-12,1,-12); nh.Size=UDim2.fromOffset(300,420); nh.BackgroundTransparency=1; nh.Parent=sg
@@ -352,8 +390,15 @@ end
 local Daley=buildUI()
 local Window=Daley:CreateWindow({Name="Zombie Castle Defense"})
 local gui=Window.Gui
-local mainTab=Window:CreateTab("Main")
-local tabs=setmetatable({},{__index=function() return mainTab end})
+-- Folders (tabs), created in display order.
+local tabAutofarm=Window:CreateTab("Autofarm")
+local tabAim=Window:CreateTab("Aim")
+local tabMove=Window:CreateTab("Movement")
+local tabReco=Window:CreateTab("No recoil")
+local tabs=setmetatable({
+    ["Autofarm"]=tabAutofarm, ["Combat"]=tabAutofarm, ["Lobby Loop"]=tabAutofarm, ["Rounds"]=tabAutofarm,
+    ["Aim"]=tabAim, ["Movement"]=tabMove, ["No recoil"]=tabReco,
+},{__index=function() return tabAutofarm end})
 local controls={}
 local function toggle(page,key,name,desc)
     local initial=enabled[key]==true
@@ -629,27 +674,22 @@ Run:BindToRenderStep(renderName,Enum.RenderPriority.Last.Value-1,function(dt)
         cam.CFrame=CFrame.lookAt(cam.CFrame.Position,chosen.Position)
     end
 end)
--- No-recoil (manual): while the fire button is held, drive the camera's facing purely
--- from the mouse, so any recoil kick the game adds is overwritten. Needs the mouse
--- locked (first person / shift lock) for mouse movement to register.
-local nrName=ID.."_NoRecoil"
-local nrActive,nrYaw,nrPitch=false,0,0
-Run:UnbindFromRenderStep(nrName)
-Run:BindToRenderStep(nrName,Enum.RenderPriority.Camera.Value+1,function()
-    local cam=workspace.CurrentCamera
-    local firing=UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
-    if not (alive and on("norecoil") and inGame() and cam and firing) then nrActive=false; return end
-    if not nrActive then
-        local look=cam.CFrame.LookVector
-        nrYaw=math.atan2(-look.X,-look.Z)
-        nrPitch=math.asin(math.clamp(look.Y,-1,1))
-        nrActive=true; return
+-- No recoil (manual): same method as the external Reco tool — while the fire button
+-- is held, physically pull the real mouse down a few pixels on a timer, so the game
+-- reads it as normal aim and the recoil kick is cancelled. Does NOT auto-shoot.
+-- Requires an executor that exposes relative mouse movement (mousemoverel).
+local mouseMove=mousemoverel or (syn and syn.mousemoverel) or (Input and Input.mousemoverel)
+task.spawn(function()
+    while alive do
+        if on("norecoil") and inGame() and type(mouseMove)=="function"
+           and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+           and not UIS:GetFocusedTextBox() then
+            pcall(mouseMove,0,math.max(1,math.floor(tonumber(config.nrPixels) or 3)))
+            task.wait(math.max(1,tonumber(config.nrTiming) or 15)/1000)
+        else
+            task.wait(0.03)
+        end
     end
-    local md=UIS:GetMouseDelta()
-    local sens=(tonumber(config.nrSens) or 45)/10000
-    nrYaw=nrYaw-md.X*sens
-    nrPitch=math.clamp(nrPitch-md.Y*sens,-1.45,1.45)
-    cam.CFrame=CFrame.new(cam.CFrame.Position)*CFrame.Angles(0,nrYaw,0)*CFrame.Angles(nrPitch,0,0)
 end)
 local silentAvailable=false
 local originalShoot=nil
@@ -677,33 +717,42 @@ pcall(function()
     silentAvailable=true
 end)
 local combatStatus={Set=function() end}
-toggle("Combat","farm","Teleport + hover autofarm (includes shooting)")
-slider("Combat","height","Hover height",10,70)
-toggle("Combat","norecoil","No recoil (manual shooting)")
-slider("Combat","nrSens","No-recoil aim sensitivity",1,100)
-toggle("Movement","fly","Fly mode","WASD / joystick to move, Space up, Shift down")
-slider("Movement","flySpeed","Fly speed",15,120)
-controls.flyKey=mainTab:AddKeybind({Name="Fly toggle key",Default=config.flyKey or "F",Callback=function(k) config.flyKey=k; save() end})
-config.flyKey=controls.flyKey:Get()
-drop("Lobby Loop","world","Starting world",{"Welt1","Welt2","Welt3","Welt4","Welt5","Welt6","Welt7","Welt8"})
-slider("Lobby Loop","level","Starting stage",1,10)
-drop("Lobby Loop","difficulty","Difficulty",{"Normal","Hard","Nightmare"})
-drop("Lobby Loop","cycle","After winning",{"Same stage","Next stage","Progress through worlds"})
-local progressLabel=info("Lobby Loop","Progress target: "..config.world.." / Stage "..tostring(config.level))
-drop("Lobby Loop","finish","Transition",{"Return to lobby","Direct replay / next"})
-toggle("Lobby Loop","autoExecute","Auto execute + restore configs")
-autoExecLabel=info("Lobby Loop",type(queueTeleport)=="function" and (continued and "Auto execute | settings resumed" or "Optional | enable to resume after server teleport") or "Auto execute unavailable: executor has no teleport queue")
-toggle("Lobby Loop","loop","Full gameplay loop")
-button("Lobby Loop","Remember lobby entrance position",function()
+-- ===== Autofarm folder =====
+toggle("Autofarm","loop","Full gameplay loop (teleport + hover autofarm)")
+slider("Autofarm","height","Hover height",10,70)
+toggle("Autofarm","autowave","Auto wave (spam G)")
+drop("Autofarm","world","Starting world",{"Welt1","Welt2","Welt3","Welt4","Welt5","Welt6","Welt7","Welt8"})
+slider("Autofarm","level","Starting stage",1,10)
+drop("Autofarm","difficulty","Difficulty",{"Normal","Hard","Nightmare"})
+drop("Autofarm","cycle","After winning",{"Same stage","Next stage","Progress through worlds"})
+local progressLabel=info("Autofarm","Progress target: "..config.world.." / Stage "..tostring(config.level))
+drop("Autofarm","finish","Transition",{"Return to lobby","Direct replay / next"})
+toggle("Autofarm","autoExecute","Auto execute + restore configs")
+autoExecLabel=info("Autofarm",type(queueTeleport)=="function" and (continued and "Auto execute | settings resumed" or "Optional | enable to resume after server teleport") or "Auto execute unavailable: executor has no teleport queue")
+toggle("Autofarm","retry","Auto retry on defeat")
+toggle("Autofarm","lobby","Auto return to lobby")
+toggle("Autofarm","replay","Auto replay on victory")
+button("Autofarm","Remember lobby entrance position",function()
     if inGame() then notify("Use this at the lobby entrance only."); return end
     local root=rootPart(); if not root then return end
     local p=root.Position; config.lobbyPoint={p.X,p.Y,p.Z}; save(); notify("Lobby entrance saved.")
 end)
-button("Lobby Loop","Clear saved lobby entrance",function() config.lobbyPoint=nil; save() end)
-toggle("Rounds","retry","Auto retry on defeat")
-toggle("Rounds","lobby","Auto return to lobby")
-toggle("Rounds","replay","Auto replay on victory")
-status=info("Lobby Loop",continued and "Resuming your selected settings..." or "Idle | choose settings, then enable Full gameplay loop")
+button("Autofarm","Clear saved lobby entrance",function() config.lobbyPoint=nil; save() end)
+status=info("Autofarm",continued and "Resuming your selected settings..." or "Idle | choose settings, then enable Full gameplay loop")
+-- ===== Aim folder =====
+toggle("Aim","aim","Visible aim lock")
+toggle("Aim","silent","Silent aim (normal shot redirect)")
+info("Aim",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
+-- ===== Movement folder =====
+toggle("Movement","fly","Fly mode","WASD / joystick to move, Space up, Shift down")
+slider("Movement","flySpeed","Fly speed",15,120)
+controls.flyKey=tabMove:AddKeybind({Name="Fly toggle key",Default=config.flyKey or "F",Callback=function(k) config.flyKey=k; save() end})
+config.flyKey=controls.flyKey:Get()
+toggle("Movement","noclip","No clip (walk through walls)")
+-- ===== No recoil folder =====
+toggle("No recoil","norecoil","No recoil (manual shooting)")
+slider("No recoil","nrPixels","No-recoil strength (px down)",1,30)
+slider("No recoil","nrTiming","No-recoil step timing (ms)",1,60)
 local statWave,statGate,statEnemies,statGold,statBoss,statRaid,statPower
 local function stub() return {Set=function() end} end
 statWave,statGate,statEnemies,statGold,statBoss,statRaid,statPower=stub(),stub(),stub(),stub(),stub(),stub(),stub()
@@ -1169,11 +1218,11 @@ local function gongTick()
         end
     end
 end
--- Spam the G key every 0.5s while the hover autofarm is running in a battle.
+-- Auto wave: spam the G key every 0.5s in a battle (own toggle, NOT tied to the loop).
 local lastG=0
 local VIM=game:GetService("VirtualInputManager")
 local function gTick()
-    if not active("farm") or not inGame() or endState then return end
+    if not on("autowave") or not inGame() or endState then return end
     if os.clock()-lastG<0.5 then return end
     lastG=os.clock()
     pcall(function()
@@ -1181,6 +1230,28 @@ local function gTick()
         VIM:SendKeyEvent(false,Enum.KeyCode.G,false,game)
     end)
 end
+-- No clip: drop collision on the character while enabled; restore it when turned off.
+local noclipParts={}
+local function restoreNoclip()
+    for p,orig in pairs(noclipParts) do if p and p.Parent then pcall(function() p.CanCollide=orig end) end end
+    table.clear(noclipParts)
+end
+connect(Run.Stepped,function()
+    if not alive then return end
+    if on("noclip") then
+        local ch=me.Character
+        if ch then
+            for _,p in ipairs(ch:GetDescendants()) do
+                if p:IsA("BasePart") and p.CanCollide then
+                    if noclipParts[p]==nil then noclipParts[p]=true end
+                    p.CanCollide=false
+                end
+            end
+        end
+    elseif next(noclipParts) then
+        restoreNoclip()
+    end
+end)
 local function attr(n) return workspace:GetAttribute(n) end
 local function show(v) return v==nil and "—" or tostring(v) end
 local function updateStats()
@@ -1199,13 +1270,13 @@ local function updateStats()
 end
 local function shutdown()
     if not alive then return end
-    alive=false; release(); clearFlight(); restoreSpeed(); Run:UnbindFromRenderStep(renderName); Run:UnbindFromRenderStep(nrName)
+    alive=false; release(); clearFlight(); restoreSpeed(); restoreNoclip(); Run:UnbindFromRenderStep(renderName)
     if controller and originalShoot then pcall(function() controller.shoot=originalShoot end) end
     for _,c in ipairs(connections) do pcall(c.Disconnect,c) end
 end
 env[ID]=shutdown
 connect(gui.Destroying,shutdown)
-connect(me.CharacterRemoving,function() resetCombat(); clearFlight(); restoreSpeed() end)
+connect(me.CharacterRemoving,function() resetCombat(); clearFlight(); restoreSpeed(); table.clear(noclipParts) end)
 connect(Run.Heartbeat,function()
     if not alive then return end
     local ok,err=pcall(movementTick)
