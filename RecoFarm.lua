@@ -137,7 +137,7 @@ local function buildUI()
         if not ok or not sg.Parent then pcall(function() sg.Parent=pg end) end
 
         local root=Instance.new("Frame")
-        root.Name="Window"; root.Size=UDim2.fromOffset(360,460); root.Position=UDim2.new(0.5,-180,0.5,-230)
+        root.Name="Window"; root.Size=UDim2.fromOffset(480,500); root.Position=UDim2.new(0.5,-240,0.5,-250)
         root.BackgroundColor3=C.bg; root.BorderSizePixel=0; root.Active=true; root.Parent=sg
         corner(root,12); stroke(root,C.stroke,1.5)
 
@@ -199,7 +199,7 @@ local function buildUI()
         local min=false
         minBtn.MouseButton1Click:Connect(function()
             min=not min; content.Visible=not min; bg.Visible=not min
-            root.Size=min and UDim2.fromOffset(360,46) or UDim2.fromOffset(360,460)
+            root.Size=min and UDim2.fromOffset(480,46) or UDim2.fromOffset(480,500)
             minBtn.Text=min and "+" or "-"
         end)
         -- Right Shift hides / shows the whole menu.
@@ -674,17 +674,25 @@ Run:BindToRenderStep(renderName,Enum.RenderPriority.Last.Value-1,function(dt)
         cam.CFrame=CFrame.lookAt(cam.CFrame.Position,chosen.Position)
     end
 end)
--- No recoil (manual): same method as the external Reco tool — while the fire button
--- is held, physically pull the real mouse down a few pixels on a timer, so the game
--- reads it as normal aim and the recoil kick is cancelled. Does NOT auto-shoot.
--- Requires an executor that exposes relative mouse movement (mousemoverel).
-local mouseMove=mousemoverel or (syn and syn.mousemoverel) or (Input and Input.mousemoverel)
+-- No recoil (manual): same idea as the external Reco tool — while the fire button is
+-- held, pull the view down a few pixels on a timer so the recoil kick is cancelled.
+-- Primary path uses the executor's relative mouse move (mousemoverel, like Reco's
+-- SendInput). If the executor has no such function, it falls back to tilting the
+-- camera down directly so it still works. Does NOT auto-shoot.
+local mouseMove=(type(mousemoverel)=="function" and mousemoverel)
+    or (syn and syn.mousemoverel) or (Input and Input.mousemoverel) or nil
 task.spawn(function()
     while alive do
-        if on("norecoil") and inGame() and type(mouseMove)=="function"
+        if on("norecoil") and not menuVisible()
            and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
            and not UIS:GetFocusedTextBox() then
-            pcall(mouseMove,0,math.max(1,math.floor(tonumber(config.nrPixels) or 3)))
+            local px=math.max(1,math.floor(tonumber(config.nrPixels) or 3))
+            if type(mouseMove)=="function" then
+                pcall(mouseMove,0,px)
+            else
+                local cam=workspace.CurrentCamera
+                if cam then pcall(function() cam.CFrame=cam.CFrame*CFrame.Angles(-px*0.0016,0,0) end) end
+            end
             task.wait(math.max(1,tonumber(config.nrTiming) or 15)/1000)
         else
             task.wait(0.03)
@@ -1222,12 +1230,15 @@ end
 local lastG=0
 local VIM=game:GetService("VirtualInputManager")
 local function gTick()
-    if not on("autowave") or not inGame() or endState then return end
+    if not on("autowave") or menuVisible() then return end
     if os.clock()-lastG<0.5 then return end
     lastG=os.clock()
-    pcall(function()
-        VIM:SendKeyEvent(true,Enum.KeyCode.G,false,game)
-        VIM:SendKeyEvent(false,Enum.KeyCode.G,false,game)
+    task.spawn(function()
+        pcall(function()
+            VIM:SendKeyEvent(true,Enum.KeyCode.G,false,game)
+            task.wait(0.03)
+            VIM:SendKeyEvent(false,Enum.KeyCode.G,false,game)
+        end)
     end)
 end
 -- No clip: drop collision on the character while enabled; restore it when turned off.
