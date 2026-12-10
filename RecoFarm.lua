@@ -155,10 +155,16 @@ local function buildUI()
         title.BackgroundTransparency=1; title.Position=UDim2.fromOffset(22,0); title.Size=UDim2.new(1,-96,1,0)
         title.Font=Enum.Font.GothamBold; title.TextSize=18; title.TextColor3=C.text; title.TextXAlignment=Enum.TextXAlignment.Left
         title.Text=(opts and opts.Name) or "Gaara"; title.Parent=bar
+        local closeBtn=Instance.new("TextButton")
+        closeBtn.Size=UDim2.fromOffset(32,32); closeBtn.Position=UDim2.new(1,-42,0,7); closeBtn.BackgroundColor3=C.accentDim
+        closeBtn.Text="X"; closeBtn.TextColor3=C.text; closeBtn.Font=Enum.Font.GothamBold; closeBtn.TextSize=16; closeBtn.Parent=bar
+        corner(closeBtn,8); stroke(closeBtn,C.accent,1)
         local minBtn=Instance.new("TextButton")
-        minBtn.Size=UDim2.fromOffset(32,32); minBtn.Position=UDim2.new(1,-42,0,7); minBtn.BackgroundColor3=C.track
+        minBtn.Size=UDim2.fromOffset(32,32); minBtn.Position=UDim2.new(1,-80,0,7); minBtn.BackgroundColor3=C.track
         minBtn.Text="-"; minBtn.TextColor3=C.text; minBtn.Font=Enum.Font.GothamBold; minBtn.TextSize=22; minBtn.Parent=bar
         corner(minBtn,8); stroke(minBtn,C.stroke,1)
+        -- X fully closes the script (destroying the GUI fires gui.Destroying -> shutdown).
+        closeBtn.MouseButton1Click:Connect(function() pcall(function() sg:Destroy() end) end)
 
         local body=Instance.new("ScrollingFrame")
         body.Name="Body"; body.Position=UDim2.fromOffset(0,46); body.Size=UDim2.new(1,0,1,-46)
@@ -631,22 +637,37 @@ pcall(function()
     if type(controller.shoot)~="function" then return end
     originalShoot=controller.shoot
     controller.shoot=function(self,...)
-        if not alive or not on("silent") or not inGame() then return originalShoot(self,...) end
-        local t=valid(chosen) and chosen or target(true)
         local cam=workspace.CurrentCamera
-        if not (cam and t and visible(t)) then return originalShoot(self,...) end
-        local cf=cam.CFrame
-        cam.CFrame=CFrame.lookAt(cf.Position,t.Position)
-        local results=table.pack(pcall(originalShoot,self,...))
-        if cam.Parent then cam.CFrame=cf end
-        if not results[1] then error(results[2],0) end
-        return table.unpack(results,2,results.n)
+        -- Silent aim (unchanged): redirect to the target, fire, restore the camera.
+        if alive and on("silent") and inGame() then
+            local t=valid(chosen) and chosen or target(true)
+            if cam and t and visible(t) then
+                local cf=cam.CFrame
+                cam.CFrame=CFrame.lookAt(cf.Position,t.Position)
+                local results=table.pack(pcall(originalShoot,self,...))
+                if cam.Parent then cam.CFrame=cf end
+                if not results[1] then error(results[2],0) end
+                return table.unpack(results,2,results.n)
+            end
+        end
+        -- No recoil (manual): snapshot the camera, fire, snap it back so the shot's
+        -- kick is cancelled. Independent of auto shoot; works for recoil applied
+        -- during the shot call.
+        if alive and on("norecoil") and inGame() and cam then
+            local cf=cam.CFrame
+            local results=table.pack(pcall(originalShoot,self,...))
+            if cam.Parent then cam.CFrame=cf end
+            if not results[1] then error(results[2],0) end
+            return table.unpack(results,2,results.n)
+        end
+        return originalShoot(self,...)
     end
     silentAvailable=true
 end)
 local combatStatus={Set=function() end}
 toggle("Combat","farm","Teleport + hover autofarm (includes shooting)")
 slider("Combat","height","Hover height",10,70)
+toggle("Combat","norecoil","No recoil (manual shooting)")
 toggle("Movement","fly","Fly mode","WASD / joystick to move, Space up, Shift down")
 slider("Movement","flySpeed","Fly speed",15,120)
 controls.flyKey=mainTab:AddKeybind({Name="Fly toggle key",Default=config.flyKey or "F",Callback=function(k) config.flyKey=k; save() end})
@@ -981,34 +1002,44 @@ local function lobbyTick()
         else status:Set("Requested "..action.." "..tostring(value or "").." | awaiting confirmation") end
     end
     if on("loop") then
-        local wantWorld=pendingWorld or config.world
-        local wantLevel=math.max(1,math.floor(tonumber(pendingLevel or config.level) or 1))
-        if s.Welt~=wantWorld then
-            local allowed=false
-            for _,w in pairs(s.Welten or {}) do if w.Name==wantWorld and w.Frei then allowed=true; break end end
-            if allowed then send("Welt",wantWorld); return end
-            status:Set("Waiting for "..tostring(wantWorld).." unlock | target preserved"); return
-        end
-        local open=tonumber(s.Offen) or 0
-        if open<1 then status:Set("Waiting for unlocked stages"); return end
-        if wantLevel>open then
-            status:Set("Stage "..wantLevel.." not unlocked yet | server allows "..open); return
-        end
-        if tonumber(s.Level)~=wantLevel or s.Modus=="Endless" then send("Level",wantLevel); return end
-        if s.Schwierigkeit~=config.difficulty then
-            local canSet=config.difficulty=="Normal"
-                or config.difficulty=="Nightmare"
-                or (config.difficulty=="Hard" and type(s.HardFrei)=="table" and s.HardFrei[wantLevel])
-            if canSet then send("Schwierigkeit",config.difficulty); return end
-            status:Set("Selected difficulty not confirmed unlocked; choose it manually"); return
+        if config.difficulty=="Nightmare" then
+            -- Nightmare uses its own entrance and has NO world/stage grid, so skip all the
+            -- world/level gating. Just make sure the difficulty reads Nightmare (when the
+            -- menu reports one at all), then fall through to pressing Start.
+            if type(s.Schwierigkeit)=="string" and s.Schwierigkeit~="Nightmare" then send("Schwierigkeit","Nightmare"); return end
+        else
+            local wantWorld=pendingWorld or config.world
+            local wantLevel=math.max(1,math.floor(tonumber(pendingLevel or config.level) or 1))
+            if s.Welt~=wantWorld then
+                local allowed=false
+                for _,w in pairs(s.Welten or {}) do if w.Name==wantWorld and w.Frei then allowed=true; break end end
+                if allowed then send("Welt",wantWorld); return end
+                status:Set("Waiting for "..tostring(wantWorld).." unlock | target preserved"); return
+            end
+            local open=tonumber(s.Offen) or 0
+            if open<1 then status:Set("Waiting for unlocked stages"); return end
+            if wantLevel>open then
+                status:Set("Stage "..wantLevel.." not unlocked yet | server allows "..open); return
+            end
+            if tonumber(s.Level)~=wantLevel or s.Modus=="Endless" then send("Level",wantLevel); return end
+            if s.Schwierigkeit~=config.difficulty then
+                local canSet=config.difficulty=="Normal"
+                    or (config.difficulty=="Hard" and type(s.HardFrei)=="table" and s.HardFrei[wantLevel])
+                if canSet then send("Schwierigkeit",config.difficulty); return end
+                status:Set("Selected difficulty not confirmed unlocked; choose it manually"); return
+            end
         end
     end
-    if s.Spielbar==false then status:Set("Selected stage is not playable"); return end
+    local nightmare=config.difficulty=="Nightmare"
+    if s.Spielbar==false and not nightmare then status:Set("Selected stage is not playable"); return end
     local screen=pg:FindFirstChild("PlayMenue")
     local uiRoot=screen and screen:FindFirstChild("Root")
     local stage=uiRoot and uiRoot:FindFirstChild("Stage")
     local startButton=stage and stage:FindFirstChild("Start")
-    if not (startButton and startButton:IsA("TextButton") and startButton.Visible and startButton.Text=="Start") then status:Set("Waiting for enabled Start button"); return end
+    local startReady=startButton and startButton:IsA("TextButton") and startButton.Visible and startButton.Text=="Start"
+    -- Nightmare's menu has no stage grid, so the normal Start-button check can't be found;
+    -- fire the Start action anyway (throttled below) instead of waiting forever.
+    if not startReady and not nightmare then status:Set("Waiting for enabled Start button"); return end
     lastSelectedWorld,lastSelectedLevel=s.Welt,tonumber(s.Level) or config.level
     if on("loop") then
         pendingWorld,pendingLevel=lastSelectedWorld,lastSelectedLevel
