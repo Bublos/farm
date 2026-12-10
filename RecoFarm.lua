@@ -423,11 +423,10 @@ local function raidFarming() return on("raidfarm") and raidActive() end
 local function active(key)
     return on(key) or (on("loop") and (key=="farm" or key=="shoot" or key=="equip" or key=="gong"))
         or (on("farm") and (key=="shoot" or key=="equip"))
-        or (raidFarming() and (key=="shoot" or key=="equip"))
         or (on("raidaim") and raidActive() and (key=="shoot" or key=="equip"))
 end
 -- The flying hover-farm pipeline engages for normal farming AND raid farming.
-local function farmEngaged() return active("farm") or raidFarming() end
+local function farmEngaged() return active("farm") end
 local function slider(page,key,name,min,max)
     tabs[page]:AddSlider({Name=name,Min=min,Max=max,Default=config[key],Flag=key,Callback=function(v) config[key]=v; if key=="level" then pendingWorld,pendingLevel=nil,nil end; save() end})
 end
@@ -664,7 +663,7 @@ local function planFor(p,root,ch,tool)
     end
 end
 local function selectFarm(root,ch,tool)
-    local candidates=raidFarming() and raidList(root) or zombieList(root)
+    local candidates=zombieList(root)
     if valid(locked) then
         local pos,p=planFor(locked,root,ch,tool)
         if pos then return locked,pos,p end
@@ -824,7 +823,7 @@ config.quickKey=controls.quickKey:Get()
 toggle("Autofarm","loop","Full gameplay loop (teleport + hover autofarm)")
 slider("Autofarm","height","Hover height",10,70)
 toggle("Autofarm","autowave","Auto wave (spam G)")
-toggle("Autofarm","raidfarm","Raid autofarm (hover + farm the raid)")
+toggle("Autofarm","raidfarm","Auto raid replay (Play Again on boss death)")
 drop("Autofarm","world","Starting world",{"Welt1","Welt2","Welt3","Welt4","Welt5","Welt6","Welt7","Welt8"})
 slider("Autofarm","level","Starting stage",1,10)
 drop("Autofarm","difficulty","Difficulty",{"Normal","Hard","Nightmare"})
@@ -1245,7 +1244,7 @@ local function resetCombat()
     release()
 end
 local function combatTick()
-    if not (active("farm") or active("shoot") or on("aim") or on("raidaim") or on("raidfarm") or on("silent") or active("equip")) then
+    if not (active("farm") or active("shoot") or on("aim") or on("raidaim") or on("silent") or active("equip")) then
         resetCombat(); combatMessage("Idle | enable autofarm or auto shoot"); return
     end
     if not inGame() or endState then resetCombat(); combatMessage("Waiting for battle"); return end
@@ -1436,6 +1435,32 @@ local function stateTick()
         if type(stage)=="number" then lastSelectedLevel=stage end
     end
 end
+-- Auto raid replay: when a raid boss we were fighting dies, press Play Again (Nochmal)
+-- once. Nothing else - no teleporting, no other buttons, no farming.
+local raidArmed,raidDeadAt,lastRaidAgain=false,0,0
+local function raidBossAlive()
+    local folder=workspace:FindFirstChild("RaidKampf")
+    if not folder then return false end
+    for _,z in ipairs(folder:GetChildren()) do
+        if z:IsA("Model") and string.find(string.lower(z.Name),"boss",1,true) then
+            local hum=z:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health>0 then return true end
+        end
+    end
+    return false
+end
+local function raidReplayTick()
+    if not on("raidfarm") then raidArmed=false; raidDeadAt=0; return end
+    if raidActive() and raidBossAlive() then raidArmed=true; raidDeadAt=0; return end -- fighting
+    if not raidArmed then return end           -- never fought a boss this cycle: do nothing
+    if raidBossAlive() then return end         -- a boss is up again (new raid): wait
+    if raidDeadAt==0 then raidDeadAt=os.clock() end
+    if os.clock()-raidDeadAt>15 then raidArmed=false; return end  -- give up if it won't start
+    if os.clock()-lastRaidAgain>=1 then
+        lastRaidAgain=os.clock()
+        pcall(fire,"Raid","Wahl","Nochmal")    -- Play Again
+    end
+end
 task.spawn(function()
     while alive do
         pcall(stateTick)
@@ -1443,7 +1468,7 @@ task.spawn(function()
         pcall(finishRound)
         local ok,err=pcall(lobbyTick)
         if not ok and (on("loop") or on("start")) then pcall(function() status:Set("Lobby error: "..tostring(err)) end) end
-        pcall(gongTick); task.wait(.2)
+        pcall(gongTick); pcall(raidReplayTick); task.wait(.2)
     end
 end)
 task.spawn(function() while alive do pcall(updateStats); task.wait(1) end end)
