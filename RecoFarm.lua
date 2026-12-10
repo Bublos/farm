@@ -21,7 +21,7 @@ if type(env[ID])=="function" then pcall(env[ID]) end
 local alive=true
 local connections={}
 local function connect(signal,fn) local c=signal:Connect(fn); table.insert(connections,c); return c end
-local config={speed=32,flySpeed=55,height=22,flyKey="F",world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
+local config={speed=32,flySpeed=55,height=22,flyKey="F",nrSens=45,world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
 local enabled={}
 local uiReady=false
 local pendingWorld,pendingLevel=nil,nil
@@ -629,6 +629,28 @@ Run:BindToRenderStep(renderName,Enum.RenderPriority.Last.Value-1,function(dt)
         cam.CFrame=CFrame.lookAt(cam.CFrame.Position,chosen.Position)
     end
 end)
+-- No-recoil (manual): while the fire button is held, drive the camera's facing purely
+-- from the mouse, so any recoil kick the game adds is overwritten. Needs the mouse
+-- locked (first person / shift lock) for mouse movement to register.
+local nrName=ID.."_NoRecoil"
+local nrActive,nrYaw,nrPitch=false,0,0
+Run:UnbindFromRenderStep(nrName)
+Run:BindToRenderStep(nrName,Enum.RenderPriority.Camera.Value+1,function()
+    local cam=workspace.CurrentCamera
+    local firing=UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+    if not (alive and on("norecoil") and inGame() and cam and firing) then nrActive=false; return end
+    if not nrActive then
+        local look=cam.CFrame.LookVector
+        nrYaw=math.atan2(-look.X,-look.Z)
+        nrPitch=math.asin(math.clamp(look.Y,-1,1))
+        nrActive=true; return
+    end
+    local md=UIS:GetMouseDelta()
+    local sens=(tonumber(config.nrSens) or 45)/10000
+    nrYaw=nrYaw-md.X*sens
+    nrPitch=math.clamp(nrPitch-md.Y*sens,-1.45,1.45)
+    cam.CFrame=CFrame.new(cam.CFrame.Position)*CFrame.Angles(0,nrYaw,0)*CFrame.Angles(nrPitch,0,0)
+end)
 local silentAvailable=false
 local originalShoot=nil
 local controller=nil
@@ -650,16 +672,6 @@ pcall(function()
                 return table.unpack(results,2,results.n)
             end
         end
-        -- No recoil (manual): snapshot the camera, fire, snap it back so the shot's
-        -- kick is cancelled. Independent of auto shoot; works for recoil applied
-        -- during the shot call.
-        if alive and on("norecoil") and inGame() and cam then
-            local cf=cam.CFrame
-            local results=table.pack(pcall(originalShoot,self,...))
-            if cam.Parent then cam.CFrame=cf end
-            if not results[1] then error(results[2],0) end
-            return table.unpack(results,2,results.n)
-        end
         return originalShoot(self,...)
     end
     silentAvailable=true
@@ -668,6 +680,7 @@ local combatStatus={Set=function() end}
 toggle("Combat","farm","Teleport + hover autofarm (includes shooting)")
 slider("Combat","height","Hover height",10,70)
 toggle("Combat","norecoil","No recoil (manual shooting)")
+slider("Combat","nrSens","No-recoil aim sensitivity",1,100)
 toggle("Movement","fly","Fly mode","WASD / joystick to move, Space up, Shift down")
 slider("Movement","flySpeed","Fly speed",15,120)
 controls.flyKey=mainTab:AddKeybind({Name="Fly toggle key",Default=config.flyKey or "F",Callback=function(k) config.flyKey=k; save() end})
@@ -1186,7 +1199,7 @@ local function updateStats()
 end
 local function shutdown()
     if not alive then return end
-    alive=false; release(); clearFlight(); restoreSpeed(); Run:UnbindFromRenderStep(renderName)
+    alive=false; release(); clearFlight(); restoreSpeed(); Run:UnbindFromRenderStep(renderName); Run:UnbindFromRenderStep(nrName)
     if controller and originalShoot then pcall(function() controller.shoot=originalShoot end) end
     for _,c in ipairs(connections) do pcall(c.Disconnect,c) end
 end
