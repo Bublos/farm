@@ -155,10 +155,16 @@ local function buildUI()
         root.BackgroundColor3=C.bg; root.BorderSizePixel=0; root.Active=true; root.Parent=sg
         corner(root,12); stroke(root,C.stroke,1.5)
 
-        local bg=Instance.new("TextLabel")
-        bg.BackgroundTransparency=1; bg.Size=UDim2.fromScale(1,1); bg.Position=UDim2.fromScale(0.02,0.08)
-        bg.Text="\230\132\155"; bg.Font=Enum.Font.GothamBlack; bg.TextColor3=C.accent; bg.TextTransparency=0.88
-        bg.TextSize=340; bg.TextXAlignment=Enum.TextXAlignment.Right; bg.TextYAlignment=Enum.TextYAlignment.Bottom; bg.ZIndex=0; bg.Parent=root
+        -- "Bublos" watermark behind the panels (cursive font + soft outline, like the logo)
+        local wm=Instance.new("TextLabel")
+        wm.Name="Watermark"; wm.BackgroundTransparency=1
+        wm.Size=UDim2.new(1,-28,1,-28); wm.Position=UDim2.fromOffset(14,14)
+        wm.Text="Bublos"; wm.Font=Enum.Font.Fondamento
+        wm.TextColor3=C.accent; wm.TextTransparency=0.8; wm.TextSize=150
+        wm.TextXAlignment=Enum.TextXAlignment.Right; wm.TextYAlignment=Enum.TextYAlignment.Bottom
+        wm.ZIndex=0; wm.Parent=root
+        local wmStroke=Instance.new("UIStroke"); wmStroke.Color=Color3.fromRGB(120,22,70)
+        wmStroke.Thickness=2; wmStroke.Transparency=0.55; wmStroke.Parent=wm
 
         local bar=Instance.new("Frame")
         bar.Size=UDim2.new(1,0,0,46); bar.BackgroundColor3=C.panel; bar.BorderSizePixel=0; bar.Active=true; bar.Parent=root
@@ -212,7 +218,7 @@ local function buildUI()
         end)
         local min=false
         minBtn.MouseButton1Click:Connect(function()
-            min=not min; content.Visible=not min; bg.Visible=not min
+            min=not min; content.Visible=not min; wm.Visible=not min
             root.Size=min and UDim2.fromOffset(600,46) or UDim2.fromOffset(600,520)
             minBtn.Text=min and "+" or "-"
         end)
@@ -402,7 +408,7 @@ local function buildUI()
     return lib
 end
 local Daley=buildUI()
-local Window=Daley:CreateWindow({Name="Zombie Castle Defense"})
+local Window=Daley:CreateWindow({Name="TurboFist"})
 local gui=Window.Gui
 -- Folders (tabs), created in display order.
 local tabAutofarm=Window:CreateTab("Autofarm")
