@@ -12,12 +12,16 @@ local me=Players.LocalPlayer
 while not me do Players:GetPropertyChangedSignal("LocalPlayer"):Wait(); me=Players.LocalPlayer end
 local pg=me:WaitForChild("PlayerGui")
 local ID="S0ftKillz_ZCD_v2"
+-- Auto execute re-runs this script after each server teleport by re-downloading it.
+-- IMPORTANT: set SCRIPT_URL to the RAW link where YOU host THIS file, otherwise
+-- auto execute will reload the original script instead of your edited one.
+local SCRIPT_URL="https://raw.githubusercontent.com/Bublos/farm/main/RecoFarm.lua"
 local env=(getgenv and getgenv()) or _G
 if type(env[ID])=="function" then pcall(env[ID]) end
 local alive=true
 local connections={}
 local function connect(signal,fn) local c=signal:Connect(fn); table.insert(connections,c); return c end
-local config={speed=32,flySpeed=55,height=22,world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
+local config={speed=32,flySpeed=55,height=22,flyKey="F",quickKey="T",nrPixels=3,nrTiming=15,world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
 local enabled={}
 local uiReady=false
 local pendingWorld,pendingLevel=nil,nil
@@ -56,9 +60,10 @@ end
 local function queueNextServer()
     if not alive or not uiReady or enabled.autoExecute~=true or queued then return end
     if type(queueTeleport)~="function" then queueStatus("Auto execute unavailable: executor has no teleport queue"); return end
-    if type(selfSource)~="string" then queueStatus("Auto execute unavailable: missing embedded source"); return end
     local ok,err=pcall(function()
-        local payload="local source="..string.format("%q",selfSource).."\nlocal settings="..string.format("%q",snapshot()).."\nassert(loadstring(source))(source,settings)"
+        -- Re-download this script on the next server and hand it the saved settings,
+        -- so auto execute works even when the script was launched the normal way.
+        local payload="assert(loadstring(game:HttpGet("..string.format("%q",SCRIPT_URL)..")))(nil,"..string.format("%q",snapshot())..")"
         local result=queueTeleport(payload)
         if result==false then error("Teleport queue rejected payload") end
     end)
@@ -112,16 +117,292 @@ listen("PlayMenue","Zustand",function(s)
     if not previous or not menuState or previous.Welt~=menuState.Welt or previous.Level~=menuState.Level or previous.Schwierigkeit~=menuState.Schwierigkeit then menuAt=os.clock(); startAttempts=0 end
     if not menuState then waitingAction=nil; lobbyReadyAt=nil; startAttempts=0 end
 end)
-local source=game:HttpGet("https://raw.githubusercontent.com/Fluffyymuha87/daley/refs/heads/main/gaara.lua")
-local Daley=assert(loadstring(source))()
+-- ===== Self-contained Gaara UI (replaces the external gaara.lua / Daley library) =====
+local function buildUI()
+    local TS=game:GetService("TweenService")
+    local C={bg=Color3.fromRGB(10,9,12),panel=Color3.fromRGB(22,18,24),track=Color3.fromRGB(42,36,44),
+        stroke=Color3.fromRGB(150,38,100),accent=Color3.fromRGB(255,77,166),accentDim=Color3.fromRGB(78,22,50),
+        text=Color3.fromRGB(242,238,244),sub=Color3.fromRGB(160,150,160)}
+    local function corner(p,r) local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,r or 8); c.Parent=p; return c end
+    local function stroke(p,col,th) local s=Instance.new("UIStroke"); s.Color=col or C.stroke; s.Thickness=th or 1; s.Parent=p; return s end
+    local lib={}
+    function lib:CreateWindow(opts)
+        local sg=Instance.new("ScreenGui")
+        sg.Name="GaaraUI"; sg.ResetOnSpawn=false; sg.ZIndexBehavior=Enum.ZIndexBehavior.Sibling; sg.IgnoreGuiInset=true; sg.DisplayOrder=9999
+        local ok=pcall(function()
+            if gethui then sg.Parent=gethui()
+            elseif syn and syn.protect_gui then syn.protect_gui(sg); sg.Parent=game:GetService("CoreGui")
+            else sg.Parent=game:GetService("CoreGui") end
+        end)
+        if not ok or not sg.Parent then pcall(function() sg.Parent=pg end) end
+
+        local root=Instance.new("Frame")
+        root.Name="Window"; root.Size=UDim2.fromOffset(480,500); root.Position=UDim2.new(0.5,-240,0.5,-250)
+        root.BackgroundColor3=C.bg; root.BorderSizePixel=0; root.Active=true; root.Parent=sg
+        corner(root,12); stroke(root,C.stroke,1.5)
+
+        local bg=Instance.new("TextLabel")
+        bg.BackgroundTransparency=1; bg.Size=UDim2.fromScale(1,1); bg.Position=UDim2.fromScale(0.02,0.08)
+        bg.Text="\230\132\155"; bg.Font=Enum.Font.GothamBlack; bg.TextColor3=C.accent; bg.TextTransparency=0.88
+        bg.TextSize=340; bg.TextXAlignment=Enum.TextXAlignment.Right; bg.TextYAlignment=Enum.TextYAlignment.Bottom; bg.ZIndex=0; bg.Parent=root
+
+        local bar=Instance.new("Frame")
+        bar.Size=UDim2.new(1,0,0,46); bar.BackgroundColor3=C.panel; bar.BorderSizePixel=0; bar.Active=true; bar.Parent=root
+        corner(bar,12)
+        local barFix=Instance.new("Frame"); barFix.Size=UDim2.new(1,0,0,14); barFix.Position=UDim2.new(0,0,1,-14); barFix.BackgroundColor3=C.panel; barFix.BorderSizePixel=0; barFix.Parent=bar
+        local tick=Instance.new("Frame"); tick.Size=UDim2.fromOffset(3,22); tick.Position=UDim2.fromOffset(10,12); tick.BackgroundColor3=C.accent; tick.BorderSizePixel=0; tick.Parent=bar; corner(tick,2)
+        local title=Instance.new("TextLabel")
+        title.BackgroundTransparency=1; title.Position=UDim2.fromOffset(22,0); title.Size=UDim2.new(1,-96,1,0)
+        title.Font=Enum.Font.GothamBold; title.TextSize=18; title.TextColor3=C.text; title.TextXAlignment=Enum.TextXAlignment.Left
+        title.Text=(opts and opts.Name) or "Gaara"; title.Parent=bar
+        local closeBtn=Instance.new("TextButton")
+        closeBtn.Size=UDim2.fromOffset(32,32); closeBtn.Position=UDim2.new(1,-42,0,7); closeBtn.BackgroundColor3=C.accentDim
+        closeBtn.Text="X"; closeBtn.TextColor3=C.text; closeBtn.Font=Enum.Font.GothamBold; closeBtn.TextSize=16; closeBtn.Parent=bar
+        corner(closeBtn,8); stroke(closeBtn,C.accent,1)
+        local minBtn=Instance.new("TextButton")
+        minBtn.Size=UDim2.fromOffset(32,32); minBtn.Position=UDim2.new(1,-80,0,7); minBtn.BackgroundColor3=C.track
+        minBtn.Text="-"; minBtn.TextColor3=C.text; minBtn.Font=Enum.Font.GothamBold; minBtn.TextSize=22; minBtn.Parent=bar
+        corner(minBtn,8); stroke(minBtn,C.stroke,1)
+        -- X fully closes the script (destroying the GUI fires gui.Destroying -> shutdown).
+        closeBtn.MouseButton1Click:Connect(function() pcall(function() sg:Destroy() end) end)
+
+        -- Content holds the tab bar + the pages (hidden together when minimized).
+        local content=Instance.new("Frame")
+        content.Name="Content"; content.Position=UDim2.fromOffset(0,46); content.Size=UDim2.new(1,0,1,-46)
+        content.BackgroundTransparency=1; content.Parent=root
+
+        local tabBar=Instance.new("ScrollingFrame")
+        tabBar.Name="Tabs"; tabBar.Size=UDim2.new(1,0,0,36); tabBar.BackgroundTransparency=1; tabBar.BorderSizePixel=0
+        tabBar.ScrollBarThickness=0; tabBar.ScrollingDirection=Enum.ScrollingDirection.X
+        tabBar.CanvasSize=UDim2.new(0,0,0,0); tabBar.AutomaticCanvasSize=Enum.AutomaticSize.X; tabBar.Parent=content
+        local tabLayout=Instance.new("UIListLayout"); tabLayout.FillDirection=Enum.FillDirection.Horizontal
+        tabLayout.Padding=UDim.new(0,6); tabLayout.VerticalAlignment=Enum.VerticalAlignment.Center
+        tabLayout.SortOrder=Enum.SortOrder.LayoutOrder; tabLayout.Parent=tabBar
+        local tabPad=Instance.new("UIPadding"); tabPad.PaddingLeft=UDim.new(0,12); tabPad.PaddingRight=UDim.new(0,12); tabPad.Parent=tabBar
+
+        local pages=Instance.new("Frame")
+        pages.Name="Pages"; pages.Position=UDim2.fromOffset(0,40); pages.Size=UDim2.new(1,0,1,-40); pages.BackgroundTransparency=1; pages.Parent=content
+
+        local dragging,dragStart,startPos=false,nil,nil
+        bar.InputBegan:Connect(function(i)
+            if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then
+                dragging=true; dragStart=i.Position; startPos=root.Position
+                i.Changed:Connect(function() if i.UserInputState==Enum.UserInputState.End then dragging=false end end)
+            end
+        end)
+        UIS.InputChanged:Connect(function(i)
+            if dragging and root.Parent and (i.UserInputType==Enum.UserInputType.MouseMovement or i.UserInputType==Enum.UserInputType.Touch) then
+                local d=i.Position-dragStart
+                root.Position=UDim2.new(startPos.X.Scale,startPos.X.Offset+d.X,startPos.Y.Scale,startPos.Y.Offset+d.Y)
+            end
+        end)
+        local min=false
+        minBtn.MouseButton1Click:Connect(function()
+            min=not min; content.Visible=not min; bg.Visible=not min
+            root.Size=min and UDim2.fromOffset(480,46) or UDim2.fromOffset(480,500)
+            minBtn.Text=min and "+" or "-"
+        end)
+        -- Right Shift hides / shows the whole menu.
+        UIS.InputBegan:Connect(function(i,gpe)
+            if gpe then return end
+            if i.KeyCode==Enum.KeyCode.RightShift then root.Visible=not root.Visible end
+        end)
+
+        local function row(parent,h)
+            local f=Instance.new("Frame"); f.Size=UDim2.new(1,0,0,h or 52); f.BackgroundColor3=C.panel
+            f.BackgroundTransparency=0.1; f.BorderSizePixel=0; f.Parent=parent; corner(f,10); stroke(f,C.accentDim,1); return f
+        end
+
+        local Window={Gui=sg}
+        local tabButtons,tabCount={},0
+        local function selectPage(page)
+            for p,b in pairs(tabButtons) do
+                p.Visible=(p==page)
+                b.BackgroundColor3=(p==page) and C.accent or C.track
+                b.TextColor3=(p==page) and Color3.fromRGB(18,10,14) or C.text
+            end
+        end
+
+        local function makeTab(page)
+        local T={}
+        function T:AddToggle(o)
+            local hasDesc=o.Desc~=nil
+            local f=row(page,hasDesc and 62 or 52)
+            local name=Instance.new("TextLabel"); name.BackgroundTransparency=1
+            name.Position=UDim2.fromOffset(14,hasDesc and 9 or 0)
+            name.Size=hasDesc and UDim2.new(1,-78,0,22) or UDim2.new(1,-78,1,0)
+            name.Font=Enum.Font.GothamMedium; name.TextSize=15; name.TextColor3=C.text; name.TextWrapped=true
+            name.TextXAlignment=Enum.TextXAlignment.Left; name.TextYAlignment=Enum.TextYAlignment.Center; name.Text=o.Name or ""; name.Parent=f
+            if hasDesc then
+                local d=Instance.new("TextLabel"); d.BackgroundTransparency=1; d.Position=UDim2.fromOffset(14,32); d.Size=UDim2.new(1,-78,0,18)
+                d.Font=Enum.Font.Gotham; d.TextSize=12; d.TextColor3=C.sub; d.TextXAlignment=Enum.TextXAlignment.Left; d.Text=o.Desc; d.Parent=f
+            end
+            local sw=Instance.new("TextButton"); sw.Size=UDim2.fromOffset(50,26); sw.Position=UDim2.new(1,-62,0.5,-13)
+            sw.AutoButtonColor=false; sw.Text=""; sw.BackgroundColor3=C.track; sw.Parent=f; corner(sw,13)
+            local knob=Instance.new("Frame"); knob.Size=UDim2.fromOffset(20,20); knob.Position=UDim2.fromOffset(3,3)
+            knob.BackgroundColor3=Color3.fromRGB(235,235,235); knob.BorderSizePixel=0; knob.Parent=sw; corner(knob,10)
+            local state=o.Default==true
+            local ctl={}
+            local function render()
+                local ti=TweenInfo.new(0.15,Enum.EasingStyle.Quad)
+                TS:Create(sw,ti,{BackgroundColor3=state and C.accent or C.track}):Play()
+                TS:Create(knob,ti,{Position=state and UDim2.fromOffset(27,3) or UDim2.fromOffset(3,3)}):Play()
+            end
+            function ctl:Get() return state end
+            function ctl:Set(v,skip) state=v==true; render(); if not skip and o.Callback then o.Callback(state) end end
+            sw.MouseButton1Click:Connect(function() ctl:Set(not state) end)
+            render(); return ctl
+        end
+
+        function T:AddSlider(o)
+            local f=row(page,58)
+            local name=Instance.new("TextLabel"); name.BackgroundTransparency=1; name.Position=UDim2.fromOffset(14,8); name.Size=UDim2.new(1,-78,0,20)
+            name.Font=Enum.Font.GothamMedium; name.TextSize=15; name.TextColor3=C.text; name.TextXAlignment=Enum.TextXAlignment.Left; name.Text=o.Name or ""; name.Parent=f
+            local val=Instance.new("TextLabel"); val.BackgroundTransparency=1; val.Position=UDim2.new(1,-58,0,8); val.Size=UDim2.fromOffset(44,20)
+            val.Font=Enum.Font.GothamBold; val.TextSize=15; val.TextColor3=C.accent; val.TextXAlignment=Enum.TextXAlignment.Right; val.Parent=f
+            local track=Instance.new("Frame"); track.Position=UDim2.fromOffset(14,38); track.Size=UDim2.new(1,-28,0,8); track.BackgroundColor3=C.track; track.BorderSizePixel=0; track.Parent=f; corner(track,4)
+            local fill=Instance.new("Frame"); fill.Size=UDim2.new(0,0,1,0); fill.BackgroundColor3=C.accent; fill.BorderSizePixel=0; fill.Parent=track; corner(fill,4)
+            local lo,hi=o.Min or 0,o.Max or 100
+            local value=math.clamp(o.Default or lo,lo,hi)
+            local ctl={}
+            local function render(fire)
+                fill.Size=UDim2.new((value-lo)/(hi-lo),0,1,0); val.Text=tostring(math.floor(value))
+                if fire and o.Callback then o.Callback(math.floor(value)) end
+            end
+            local function setX(px)
+                local a=math.clamp((px-track.AbsolutePosition.X)/track.AbsoluteSize.X,0,1)
+                value=lo+a*(hi-lo); render(true)
+            end
+            function ctl:Set(v,skip) value=math.clamp(v,lo,hi); render(not skip) end
+            function ctl:Get() return math.floor(value) end
+            local sliding=false
+            track.InputBegan:Connect(function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then sliding=true; setX(i.Position.X) end end)
+            UIS.InputEnded:Connect(function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then sliding=false end end)
+            UIS.InputChanged:Connect(function(i) if sliding and (i.UserInputType==Enum.UserInputType.MouseMovement or i.UserInputType==Enum.UserInputType.Touch) then setX(i.Position.X) end end)
+            render(false); return ctl
+        end
+
+        function T:AddDropdown(o)
+            local f=row(page,52)
+            local name=Instance.new("TextLabel"); name.BackgroundTransparency=1; name.Position=UDim2.fromOffset(14,0); name.Size=UDim2.new(0.42,-14,1,0)
+            name.Font=Enum.Font.GothamMedium; name.TextSize=15; name.TextColor3=C.text; name.TextXAlignment=Enum.TextXAlignment.Left; name.Text=o.Name or ""; name.Parent=f
+            local btn=Instance.new("TextButton"); btn.Size=UDim2.new(0.58,-24,0,32); btn.Position=UDim2.new(0.42,10,0.5,-16) -- dropdown value
+            btn.BackgroundColor3=C.track; btn.Font=Enum.Font.GothamMedium; btn.TextSize=14; btn.TextColor3=C.text; btn.AutoButtonColor=true; btn.Parent=f; corner(btn,8); stroke(btn,C.stroke,1)
+            local value=o.Default or (o.Options and o.Options[1])
+            local ctl={}
+            function ctl:Get() return value end
+            function ctl:Set(v,skip) value=v; btn.Text=tostring(v).."  v"; if not skip and o.Callback then o.Callback(v) end end
+            btn.MouseButton1Click:Connect(function()
+                local old=root:FindFirstChild("DropPopup"); if old then old:Destroy(); return end
+                local shade=Instance.new("TextButton"); shade.Name="DropPopup"; shade.Text=""; shade.BackgroundTransparency=1; shade.Size=UDim2.fromScale(1,1); shade.ZIndex=60; shade.Parent=root
+                local panel=Instance.new("Frame"); panel.BackgroundColor3=C.panel; panel.BorderSizePixel=0; panel.ZIndex=61; panel.Parent=shade
+                local rx=f.AbsolutePosition.X-root.AbsolutePosition.X
+                local ry=f.AbsolutePosition.Y-root.AbsolutePosition.Y
+                panel.Position=UDim2.fromOffset(rx+14,ry+f.AbsoluteSize.Y+2)
+                panel.Size=UDim2.fromOffset(f.AbsoluteSize.X-28,math.min(#(o.Options or {}),5)*34+6)
+                corner(panel,8); stroke(panel,C.stroke,1)
+                local sc=Instance.new("ScrollingFrame"); sc.BackgroundTransparency=1; sc.BorderSizePixel=0; sc.Size=UDim2.fromScale(1,1); sc.ScrollBarThickness=3; sc.ScrollBarImageColor3=C.accent; sc.CanvasSize=UDim2.new(0,0,0,0); sc.AutomaticCanvasSize=Enum.AutomaticSize.Y; sc.ZIndex=62; sc.Parent=panel
+                local ll=Instance.new("UIListLayout"); ll.Padding=UDim.new(0,2); ll.Parent=sc
+                local pd=Instance.new("UIPadding"); pd.PaddingTop=UDim.new(0,3); pd.PaddingLeft=UDim.new(0,3); pd.PaddingRight=UDim.new(0,3); pd.Parent=sc
+                for _,opt in ipairs(o.Options or {}) do
+                    local ob=Instance.new("TextButton"); ob.Size=UDim2.new(1,-6,0,30); ob.BackgroundColor3=(opt==value) and C.accentDim or C.track
+                    ob.Text=tostring(opt); ob.TextColor3=C.text; ob.Font=Enum.Font.GothamMedium; ob.TextSize=14; ob.ZIndex=63; ob.Parent=sc; corner(ob,6)
+                    ob.MouseButton1Click:Connect(function() ctl:Set(opt); shade:Destroy() end)
+                end
+                shade.MouseButton1Click:Connect(function() shade:Destroy() end)
+            end)
+            ctl:Set(value,true); return ctl
+        end
+
+        function T:AddKeybind(o)
+            local f=row(page,52)
+            local name=Instance.new("TextLabel"); name.BackgroundTransparency=1; name.Position=UDim2.fromOffset(14,0); name.Size=UDim2.new(1,-120,1,0)
+            name.Font=Enum.Font.GothamMedium; name.TextSize=15; name.TextColor3=C.text; name.TextXAlignment=Enum.TextXAlignment.Left; name.Text=o.Name or ""; name.Parent=f
+            local btn=Instance.new("TextButton"); btn.Size=UDim2.fromOffset(86,30); btn.Position=UDim2.new(1,-100,0.5,-15)
+            btn.BackgroundColor3=C.track; btn.Font=Enum.Font.GothamBold; btn.TextSize=15; btn.TextColor3=C.accent; btn.AutoButtonColor=true; btn.Parent=f; corner(btn,8); stroke(btn,C.stroke,1)
+            local key=o.Default or "F"; btn.Text=key
+            local listening=false
+            btn.MouseButton1Click:Connect(function() listening=true; btn.Text="..." end)
+            UIS.InputBegan:Connect(function(i)
+                if listening and i.UserInputType==Enum.UserInputType.Keyboard then
+                    listening=false; key=i.KeyCode.Name; btn.Text=key; if o.Callback then o.Callback(key) end
+                end
+            end)
+            local ctl={}
+            function ctl:Get() return key end
+            function ctl:Set(v) key=v; btn.Text=tostring(v) end
+            return ctl
+        end
+
+        function T:AddLabel(text)
+            local f=row(page,0); f.Size=UDim2.new(1,0,0,0); f.AutomaticSize=Enum.AutomaticSize.Y; f.BackgroundTransparency=0.4
+            local lbl=Instance.new("TextLabel"); lbl.BackgroundTransparency=1; lbl.Position=UDim2.fromOffset(12,0); lbl.Size=UDim2.new(1,-24,0,0)
+            lbl.AutomaticSize=Enum.AutomaticSize.Y; lbl.Font=Enum.Font.Gotham; lbl.TextSize=13; lbl.TextColor3=C.sub
+            lbl.TextXAlignment=Enum.TextXAlignment.Left; lbl.TextWrapped=true; lbl.Text=tostring(text or ""); lbl.Parent=f
+            local p=Instance.new("UIPadding"); p.PaddingTop=UDim.new(0,8); p.PaddingBottom=UDim.new(0,8); p.Parent=f
+            local ctl={}; function ctl:Set(t) lbl.Text=tostring(t) end; return ctl
+        end
+
+        function T:AddButton(o)
+            local f=row(page,44); f.BackgroundColor3=C.accentDim
+            local btn=Instance.new("TextButton"); btn.BackgroundTransparency=1; btn.Size=UDim2.fromScale(1,1); btn.Text=o.Name or ""
+            btn.Font=Enum.Font.GothamBold; btn.TextSize=15; btn.TextColor3=C.text; btn.Parent=f
+            btn.MouseButton1Click:Connect(function() if o.Callback then o.Callback() end end)
+            local ctl={}; function ctl:Set() end; function ctl:SetText(t) btn.Text=tostring(t) end; return ctl
+        end
+        return T
+        end
+
+        function Window:CreateTab(name)
+            local page=Instance.new("ScrollingFrame")
+            page.Name=tostring(name or "Tab"); page.Size=UDim2.fromScale(1,1); page.BackgroundTransparency=1; page.BorderSizePixel=0
+            page.ScrollBarThickness=3; page.ScrollBarImageColor3=C.accent; page.CanvasSize=UDim2.new(0,0,0,0)
+            page.AutomaticCanvasSize=Enum.AutomaticSize.Y; page.Visible=false; page.Parent=pages
+            local pl=Instance.new("UIListLayout"); pl.Padding=UDim.new(0,9); pl.SortOrder=Enum.SortOrder.LayoutOrder; pl.Parent=page
+            local pp=Instance.new("UIPadding"); pp.PaddingLeft=UDim.new(0,12); pp.PaddingRight=UDim.new(0,12); pp.PaddingTop=UDim.new(0,10); pp.PaddingBottom=UDim.new(0,12); pp.Parent=page
+            local btn=Instance.new("TextButton"); btn.AutomaticSize=Enum.AutomaticSize.X; btn.Size=UDim2.new(0,0,0,28)
+            btn.BackgroundColor3=C.track; btn.TextColor3=C.text; btn.Font=Enum.Font.GothamMedium; btn.TextSize=14; btn.Text=tostring(name or "Tab"); btn.AutoButtonColor=false; btn.Parent=tabBar
+            corner(btn,8); stroke(btn,C.accentDim,1)
+            local bp=Instance.new("UIPadding"); bp.PaddingLeft=UDim.new(0,14); bp.PaddingRight=UDim.new(0,14); bp.Parent=btn
+            tabButtons[page]=btn
+            btn.MouseButton1Click:Connect(function() selectPage(page) end)
+            tabCount=tabCount+1
+            if tabCount==1 then selectPage(page) end
+            return makeTab(page)
+        end
+
+        local nh=Instance.new("Frame"); nh.AnchorPoint=Vector2.new(1,1); nh.Position=UDim2.new(1,-12,1,-12); nh.Size=UDim2.fromOffset(300,420); nh.BackgroundTransparency=1; nh.Parent=sg
+        local nl=Instance.new("UIListLayout"); nl.Padding=UDim.new(0,8); nl.VerticalAlignment=Enum.VerticalAlignment.Bottom; nl.HorizontalAlignment=Enum.HorizontalAlignment.Right; nl.Parent=nh
+        function Window:Notify(o)
+            local card=Instance.new("Frame"); card.Size=UDim2.new(1,0,0,0); card.AutomaticSize=Enum.AutomaticSize.Y; card.BackgroundColor3=C.panel; card.BorderSizePixel=0; card.Parent=nh
+            corner(card,8); stroke(card,C.stroke,1)
+            local p=Instance.new("UIPadding"); p.PaddingTop=UDim.new(0,10); p.PaddingBottom=UDim.new(0,10); p.PaddingLeft=UDim.new(0,10); p.PaddingRight=UDim.new(0,10); p.Parent=card
+            local l=Instance.new("UIListLayout"); l.Padding=UDim.new(0,2); l.Parent=card
+            local t=Instance.new("TextLabel"); t.BackgroundTransparency=1; t.Size=UDim2.new(1,0,0,18); t.Font=Enum.Font.GothamBold; t.TextSize=14; t.TextColor3=C.accent; t.TextXAlignment=Enum.TextXAlignment.Left; t.Text=(o and o.Title) or "Gaara"; t.Parent=card
+            local b=Instance.new("TextLabel"); b.BackgroundTransparency=1; b.Size=UDim2.new(1,0,0,0); b.AutomaticSize=Enum.AutomaticSize.Y; b.Font=Enum.Font.Gotham; b.TextSize=13; b.TextColor3=C.text; b.TextWrapped=true; b.TextXAlignment=Enum.TextXAlignment.Left; b.Text=(o and o.Text) or ""; b.Parent=card
+            task.delay((o and o.Duration) or 4,function() pcall(function() card:Destroy() end) end)
+        end
+
+        return Window
+    end
+    return lib
+end
+local Daley=buildUI()
 local Window=Daley:CreateWindow({Name="Zombie Castle Defense"})
 local gui=Window.Gui
-local tabs={}
-for _,name in ipairs({"Combat","Movement","Lobby Loop","Rounds","Rewards","Stats"}) do tabs[name]=Window:CreateTab(name) end
+-- Folders (tabs), created in display order.
+local tabAutofarm=Window:CreateTab("Autofarm")
+local tabAim=Window:CreateTab("Aim")
+local tabMove=Window:CreateTab("Movement")
+local tabReco=Window:CreateTab("No recoil")
+local tabs=setmetatable({
+    ["Autofarm"]=tabAutofarm, ["Combat"]=tabAutofarm, ["Lobby Loop"]=tabAutofarm, ["Rounds"]=tabAutofarm,
+    ["Aim"]=tabAim, ["Movement"]=tabMove, ["No recoil"]=tabReco,
+},{__index=function() return tabAutofarm end})
 local controls={}
-local function toggle(page,key,name)
+local function toggle(page,key,name,desc)
     local initial=enabled[key]==true
-    controls[key]=tabs[page]:AddToggle({Name=name,Flag=key,Default=initial,Callback=function(v) enabled[key]=v; save() end})
+    controls[key]=tabs[page]:AddToggle({Name=name,Desc=desc,Flag=key,Default=initial,Callback=function(v) enabled[key]=v; save() end})
     enabled[key]=initial
     if controls[key]:Get()~=initial then controls[key]:Set(initial,true) end
 end
@@ -138,8 +419,8 @@ local function drop(page,key,name,options)
     tabs[page]:AddDropdown({Name=name,Options=options,Default=config[key],Flag=key,Callback=function(v) config[key]=v; if key=="world" then pendingWorld,pendingLevel=nil,nil end; save() end})
 end
 local function info(page,text) return tabs[page]:AddLabel(text) end
-local function button(page,text,fn) tabs[page]:AddButton({Name=text,Callback=fn}) end
-local status=info("Lobby Loop",continued and "Resuming your selected settings..." or "Idle | choose settings, then enable Full gameplay loop")
+local function button(page,text,fn) return tabs[page]:AddButton({Name=text,Callback=fn}) end
+local status
 local function notify(t) Window:Notify({Title="S0ftKillz",Text=t,Duration=4}) end
 local function invoke(folder,name,...)
     local r=remote(folder,name)
@@ -371,7 +652,8 @@ local function movementTick()
     if on("fly") then
         local cam=workspace.CurrentCamera
         local move=h.MoveDirection
-        local y=(UIS:IsKeyDown(Enum.KeyCode.Space) and 1 or 0)-(UIS:IsKeyDown(Enum.KeyCode.LeftControl) and 1 or 0)
+        local down=UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.LeftControl)
+        local y=(UIS:IsKeyDown(Enum.KeyCode.Space) and 1 or 0)-(down and 1 or 0)
         if cam then velocity(root,Vector3.new(move.X,y,move.Z)*config.flySpeed) end
         return
     end
@@ -392,6 +674,31 @@ Run:BindToRenderStep(renderName,Enum.RenderPriority.Last.Value-1,function(dt)
         cam.CFrame=CFrame.lookAt(cam.CFrame.Position,chosen.Position)
     end
 end)
+-- No recoil (manual): same idea as the external Reco tool — while the fire button is
+-- held, pull the view down a few pixels on a timer so the recoil kick is cancelled.
+-- Primary path uses the executor's relative mouse move (mousemoverel, like Reco's
+-- SendInput). If the executor has no such function, it falls back to tilting the
+-- camera down directly so it still works. Does NOT auto-shoot.
+local mouseMove=(type(mousemoverel)=="function" and mousemoverel)
+    or (syn and syn.mousemoverel) or (Input and Input.mousemoverel) or nil
+task.spawn(function()
+    while alive do
+        if on("norecoil") and not menuVisible()
+           and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+           and not UIS:GetFocusedTextBox() then
+            local px=math.max(1,math.floor(tonumber(config.nrPixels) or 3))
+            if type(mouseMove)=="function" then
+                pcall(mouseMove,0,px)
+            else
+                local cam=workspace.CurrentCamera
+                if cam then pcall(function() cam.CFrame=cam.CFrame*CFrame.Angles(-px*0.0016,0,0) end) end
+            end
+            task.wait(math.max(1,tonumber(config.nrTiming) or 15)/1000)
+        else
+            task.wait(0.03)
+        end
+    end
+end)
 local silentAvailable=false
 local originalShoot=nil
 local controller=nil
@@ -400,69 +707,85 @@ pcall(function()
     if type(controller.shoot)~="function" then return end
     originalShoot=controller.shoot
     controller.shoot=function(self,...)
-        if not alive or not on("silent") or not inGame() then return originalShoot(self,...) end
-        local t=valid(chosen) and chosen or target(true)
         local cam=workspace.CurrentCamera
-        if not (cam and t and visible(t)) then return originalShoot(self,...) end
-        local cf=cam.CFrame
-        cam.CFrame=CFrame.lookAt(cf.Position,t.Position)
-        local results=table.pack(pcall(originalShoot,self,...))
-        if cam.Parent then cam.CFrame=cf end
-        if not results[1] then error(results[2],0) end
-        return table.unpack(results,2,results.n)
+        -- Silent aim (unchanged): redirect to the target, fire, restore the camera.
+        if alive and on("silent") and inGame() then
+            local t=valid(chosen) and chosen or target(true)
+            if cam and t and visible(t) then
+                local cf=cam.CFrame
+                cam.CFrame=CFrame.lookAt(cf.Position,t.Position)
+                local results=table.pack(pcall(originalShoot,self,...))
+                if cam.Parent then cam.CFrame=cf end
+                if not results[1] then error(results[2],0) end
+                return table.unpack(results,2,results.n)
+            end
+        end
+        return originalShoot(self,...)
     end
     silentAvailable=true
 end)
-local combatStatus=info("Combat","Idle | enable autofarm or auto shoot")
-toggle("Combat","farm","Teleport + hover autofarm (includes shooting)")
-slider("Combat","height","Hover height",10,70)
-toggle("Combat","shoot","Auto shoot")
-toggle("Combat","aim","Visible aim lock")
-toggle("Combat","silent","Silent aim (normal shot redirect)")
-toggle("Combat","equip","Auto equip weapon")
-info("Combat",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
-toggle("Movement","speedMode","Speed mode")
-slider("Movement","speed","Walk speed",16,100)
-toggle("Movement","fly","Fly mode")
-slider("Movement","flySpeed","Fly speed",15,120)
-info("Movement","Space = up; Left Ctrl = down; movement controls = steer.")
-toggle("Movement","hover","Hover in place / move horizontally")
-drop("Lobby Loop","world","Starting world",{"Welt1","Welt2","Welt3","Welt4","Welt5","Welt6","Welt7","Welt8"})
-slider("Lobby Loop","level","Starting stage",1,10)
-drop("Lobby Loop","difficulty","Difficulty",{"Normal","Hard","Nightmare"})
-drop("Lobby Loop","cycle","After winning",{"Same stage","Next stage","Progress through worlds"})
-local progressLabel=info("Lobby Loop","Progress target: "..config.world.." / Stage "..tostring(config.level))
-info("Lobby Loop","Progress through worlds: advance each stage, then enter the next world at stage 1.")
-drop("Lobby Loop","finish","Transition",{"Return to lobby","Direct replay / next"})
-toggle("Lobby Loop","autoExecute","Auto execute + restore configs")
-autoExecLabel=info("Lobby Loop",type(queueTeleport)=="function" and (continued and "Auto execute | settings resumed" or "Optional | enable to resume after server teleport") or "Auto execute unavailable: executor has no teleport queue")
-toggle("Lobby Loop","loop","Full gameplay loop")
-info("Lobby Loop","Configure first. Enable Full gameplay loop only when ready to teleport.")
-button("Lobby Loop","Remember lobby entrance position",function()
+local combatStatus={Set=function() end}
+-- ===== Autofarm folder =====
+-- One-tap quick farm: flips Full gameplay loop + Auto retry + Auto wave together.
+local quickBtn
+local function quickText(v) return v and "Quick farm: ON  (tap to stop)" or "Quick farm: OFF  (tap to start)" end
+local function setQuick(v)
+    setToggle("loop",v); setToggle("retry",v); setToggle("autowave",v)
+    if quickBtn then quickBtn:SetText(quickText(v)) end
+end
+quickBtn=button("Autofarm","Quick farm: OFF  (tap to start)",function()
+    setQuick(not (enabled.loop==true and enabled.retry==true and enabled.autowave==true))
+end)
+controls.quickKey=tabAutofarm:AddKeybind({Name="Quick farm toggle key",Default=config.quickKey or "T",Callback=function(k) config.quickKey=k; save() end})
+config.quickKey=controls.quickKey:Get()
+toggle("Autofarm","loop","Full gameplay loop (teleport + hover autofarm)")
+slider("Autofarm","height","Hover height",10,70)
+toggle("Autofarm","autowave","Auto wave (spam G)")
+drop("Autofarm","world","Starting world",{"Welt1","Welt2","Welt3","Welt4","Welt5","Welt6","Welt7","Welt8"})
+slider("Autofarm","level","Starting stage",1,10)
+drop("Autofarm","difficulty","Difficulty",{"Normal","Hard","Nightmare"})
+drop("Autofarm","cycle","After winning",{"Same stage","Next stage","Progress through worlds"})
+local progressLabel=info("Autofarm","Progress target: "..config.world.." / Stage "..tostring(config.level))
+drop("Autofarm","finish","Transition",{"Return to lobby","Direct replay / next"})
+toggle("Autofarm","autoExecute","Auto execute + restore configs")
+autoExecLabel=info("Autofarm",type(queueTeleport)=="function" and (continued and "Auto execute | settings resumed" or "Optional | enable to resume after server teleport") or "Auto execute unavailable: executor has no teleport queue")
+toggle("Autofarm","retry","Auto retry on defeat")
+toggle("Autofarm","lobby","Auto return to lobby")
+toggle("Autofarm","replay","Auto replay on victory")
+button("Autofarm","Remember lobby entrance position",function()
     if inGame() then notify("Use this at the lobby entrance only."); return end
     local root=rootPart(); if not root then return end
     local p=root.Position; config.lobbyPoint={p.X,p.Y,p.Z}; save(); notify("Lobby entrance saved.")
 end)
-button("Lobby Loop","Clear saved lobby entrance",function() config.lobbyPoint=nil; save() end)
-info("Lobby Loop","Auto-detects empty PLAY queue zones. Saved entrance is an optional fallback.")
-toggle("Rounds","gong","Auto next-wave gong")
-toggle("Rounds","start","Auto start hosted lobby")
-toggle("Rounds","retry","Auto retry on defeat")
-toggle("Rounds","lobby","Auto return to lobby")
-toggle("Rounds","replay","Auto replay on victory")
-toggle("Rounds","next","Auto next stage on victory")
-toggle("Rewards","bounty","Auto claim completed bounties")
-toggle("Rewards","wheel","Auto free wheel spin")
-toggle("Rewards","starter","Auto claim starter crate")
-toggle("Rewards","christmas","Auto claim Christmas pass")
-toggle("Rewards","castle","Auto upgrade castle (spends gold)")
-local statWave=info("Stats","Wave: —")
-local statGate=info("Stats","Castle health: —")
-local statEnemies=info("Stats","Remaining enemies: —")
-local statGold=info("Stats","Gold: —")
-local statBoss=info("Stats","Boss: —")
-local statRaid=info("Stats","Raid: —")
-local statPower=info("Stats","Power: —")
+button("Autofarm","Clear saved lobby entrance",function() config.lobbyPoint=nil; save() end)
+status=info("Autofarm",continued and "Resuming your selected settings..." or "Idle | choose settings, then enable Full gameplay loop")
+-- ===== Aim folder =====
+toggle("Aim","aim","Visible aim lock")
+toggle("Aim","silent","Silent aim (normal shot redirect)")
+info("Aim",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
+-- ===== Movement folder =====
+toggle("Movement","fly","Fly mode","WASD / joystick to move, Space up, Shift down")
+slider("Movement","flySpeed","Fly speed",15,120)
+controls.flyKey=tabMove:AddKeybind({Name="Fly toggle key",Default=config.flyKey or "F",Callback=function(k) config.flyKey=k; save() end})
+config.flyKey=controls.flyKey:Get()
+toggle("Movement","noclip","No clip (walk through walls)")
+-- ===== No recoil folder =====
+toggle("No recoil","norecoil","No recoil (manual shooting)")
+slider("No recoil","nrPixels","No-recoil strength (px down)",1,30)
+slider("No recoil","nrTiming","No-recoil step timing (ms)",1,60)
+local statWave,statGate,statEnemies,statGold,statBoss,statRaid,statPower
+local function stub() return {Set=function() end} end
+statWave,statGate,statEnemies,statGold,statBoss,statRaid,statPower=stub(),stub(),stub(),stub(),stub(),stub(),stub()
+connect(UIS.InputBegan,function(input,gpe)
+    if gpe then return end
+    if input.UserInputType~=Enum.UserInputType.Keyboard then return end
+    local k=input.KeyCode.Name
+    if k==(config.flyKey or "F") then
+        setToggle("fly",enabled.fly~=true)
+    elseif k==(config.quickKey or "T") then
+        setQuick(not (enabled.loop==true and enabled.retry==true and enabled.autowave==true))
+    end
+end)
 listen("PlayMenue","Hinweis",function(message)
     if on("loop") or on("start") then notify(tostring(message)) end
     if waitingAction then waitingAction.retryAfter=os.clock()+5 end
@@ -605,7 +928,11 @@ local function queueZones()
 end
 local function eligibleQueue(zone)
     if not zone or not zone:IsDescendantOf(workspace) then return false end
-    return zone:GetAttribute("Bereich")~="Nightmare" and zone:GetAttribute("AnzeigeSchwierigkeit")~="Nightmare"
+    -- Nightmare uses its own entrance pads (tagged Bereich/AnzeigeSchwierigkeit == "Nightmare").
+    -- When Nightmare is selected, ONLY those pads are valid; otherwise ONLY non-Nightmare pads.
+    local isNightmare=zone:GetAttribute("Bereich")=="Nightmare" or zone:GetAttribute("AnzeigeSchwierigkeit")=="Nightmare"
+    if config.difficulty=="Nightmare" then return isNightmare end
+    return not isNightmare
 end
 local function findLobbyEntrance(root)
     local zones=queueZones()
@@ -761,31 +1088,44 @@ local function lobbyTick()
         else status:Set("Requested "..action.." "..tostring(value or "").." | awaiting confirmation") end
     end
     if on("loop") then
-        local wantWorld=pendingWorld or config.world
-        local wantLevel=math.max(1,math.floor(tonumber(pendingLevel or config.level) or 1))
-        if s.Welt~=wantWorld then
-            local allowed=false
-            for _,w in pairs(s.Welten or {}) do if w.Name==wantWorld and w.Frei then allowed=true; break end end
-            if allowed then send("Welt",wantWorld); return end
-            status:Set("Waiting for "..tostring(wantWorld).." unlock | target preserved"); return
-        end
-        local open=tonumber(s.Offen) or 0
-        if open<1 then status:Set("Waiting for unlocked stages"); return end
-        if wantLevel>open then
-            status:Set("Stage "..wantLevel.." not unlocked yet | server allows "..open); return
-        end
-        if tonumber(s.Level)~=wantLevel or s.Modus=="Endless" then send("Level",wantLevel); return end
-        if s.Schwierigkeit~=config.difficulty then
-            if config.difficulty=="Normal" or (config.difficulty=="Hard" and type(s.HardFrei)=="table" and s.HardFrei[wantLevel]) then send("Schwierigkeit",config.difficulty); return end
-            status:Set("Selected difficulty not confirmed unlocked; choose it manually"); return
+        if config.difficulty=="Nightmare" then
+            -- Nightmare uses its own entrance and has NO world/stage grid, so skip all the
+            -- world/level gating. Just make sure the difficulty reads Nightmare (when the
+            -- menu reports one at all), then fall through to pressing Start.
+            if type(s.Schwierigkeit)=="string" and s.Schwierigkeit~="Nightmare" then send("Schwierigkeit","Nightmare"); return end
+        else
+            local wantWorld=pendingWorld or config.world
+            local wantLevel=math.max(1,math.floor(tonumber(pendingLevel or config.level) or 1))
+            if s.Welt~=wantWorld then
+                local allowed=false
+                for _,w in pairs(s.Welten or {}) do if w.Name==wantWorld and w.Frei then allowed=true; break end end
+                if allowed then send("Welt",wantWorld); return end
+                status:Set("Waiting for "..tostring(wantWorld).." unlock | target preserved"); return
+            end
+            local open=tonumber(s.Offen) or 0
+            if open<1 then status:Set("Waiting for unlocked stages"); return end
+            if wantLevel>open then
+                status:Set("Stage "..wantLevel.." not unlocked yet | server allows "..open); return
+            end
+            if tonumber(s.Level)~=wantLevel or s.Modus=="Endless" then send("Level",wantLevel); return end
+            if s.Schwierigkeit~=config.difficulty then
+                local canSet=config.difficulty=="Normal"
+                    or (config.difficulty=="Hard" and type(s.HardFrei)=="table" and s.HardFrei[wantLevel])
+                if canSet then send("Schwierigkeit",config.difficulty); return end
+                status:Set("Selected difficulty not confirmed unlocked; choose it manually"); return
+            end
         end
     end
-    if s.Spielbar==false then status:Set("Selected stage is not playable"); return end
+    local nightmare=config.difficulty=="Nightmare"
+    if s.Spielbar==false and not nightmare then status:Set("Selected stage is not playable"); return end
     local screen=pg:FindFirstChild("PlayMenue")
     local uiRoot=screen and screen:FindFirstChild("Root")
     local stage=uiRoot and uiRoot:FindFirstChild("Stage")
     local startButton=stage and stage:FindFirstChild("Start")
-    if not (startButton and startButton:IsA("TextButton") and startButton.Visible and startButton.Text=="Start") then status:Set("Waiting for enabled Start button"); return end
+    local startReady=startButton and startButton:IsA("TextButton") and startButton.Visible and startButton.Text=="Start"
+    -- Nightmare's menu has no stage grid, so the normal Start-button check can't be found;
+    -- fire the Start action anyway (throttled below) instead of waiting forever.
+    if not startReady and not nightmare then status:Set("Waiting for enabled Start button"); return end
     lastSelectedWorld,lastSelectedLevel=s.Welt,tonumber(s.Level) or config.level
     if on("loop") then
         pendingWorld,pendingLevel=lastSelectedWorld,lastSelectedLevel
@@ -811,50 +1151,7 @@ local function nearestGong()
     end
     return best
 end
-local function bounty()
-    local data=invoke("Bounty","Holen")
-    if not (type(data)=="table" and data.Erfolg and type(data.Ansicht)=="table") then return end
-    for _,period in ipairs({"Daily","Weekly"}) do
-        local group=data.Ansicht[period]
-        for _,q in pairs(group and group.Quests or {}) do
-            if not alive or not enabled.bounty then return end
-            if not q.Geholt and not q.Gesperrt and type(q.Fortschritt)=="number" and type(q.Anzahl)=="number" and q.Fortschritt>=q.Anzahl and q.Id~=nil then
-                local full=false
-                for _,reward in pairs(q.Rewards or {}) do if reward.Art=="Aufsatz" and me:GetAttribute("AttachmentsFull")==true then full=true end end
-                if not full then invoke("Bounty","Abholen",period,q.Id); return end
-            end
-        end
-    end
-end
-local function wheel()
-    local s=invoke("Gluecksrad","Status")
-    if alive and enabled.wheel and type(s)=="table" and s.Geladen and s.Frei==true then invoke("Gluecksrad","Drehen") end
-end
-local function starter()
-    local s=invoke("StarterKiste","Status")
-    if alive and enabled.starter and type(s)=="table" and s.Geladen and s.InGruppe and not s.Voll and not s.Geholt then invoke("StarterKiste","Abholen") end
-end
-local function christmas()
-    local s=invoke("Weihnachten","Holen")
-    if alive and enabled.christmas and type(s)=="table" and s.Geladen then invoke("Weihnachten","Abholen","alle") end
-end
-local function castle()
-    local modules=RS:FindFirstChild("GameModules"); local mod=modules and modules:FindFirstChild("BurgConfig")
-    if not mod then return end
-    local ok,c=pcall(require,mod)
-    if not ok or type(c)~="table" then return end
-    local price=c.preis(c.vonSpieler(me))
-    if alive and enabled.castle and type(price)=="number" and (tonumber(me:GetAttribute("Gold")) or 0)>=price then invoke("Weapons","BurgLevelUp") end
-end
-local function worker(key,interval,fn)
-    task.spawn(function()
-        while alive do
-            if on(key) and not inGame() then pcall(fn) end
-            task.wait(interval)
-        end
-    end)
-end
-worker("bounty",15,bounty); worker("wheel",60,wheel); worker("starter",60,starter); worker("christmas",60,christmas); worker("castle",12,castle)
+-- Rewards automation (bounty / wheel / starter crate / christmas / castle) removed with its UI.
 local lastGong,lastPulse,lastEquip=0,0,0
 local lastAmmo,lastAmmoChange=nil,0
 local function combatMessage(message) combatStatus:Set(message) end
@@ -945,6 +1242,61 @@ local function gongTick()
         end
     end
 end
+-- Auto wave: fire a G tap every 0.5s in a battle (own toggle, NOT tied to the loop).
+local lastG=0
+local VIM=game:GetService("VirtualInputManager")
+-- Real OS-level key functions (same mechanism the external Reco tool uses via SendInput).
+-- Virtual-key code for G is 0x47.
+local keyDown=keypress or (syn and syn.keypress) or (Input and Input.keypress)
+local keyUp=keyrelease or (syn and syn.keyrelease) or (Input and Input.keyrelease)
+local function tapG()
+    task.spawn(function()
+        if type(keyDown)=="function" and type(keyUp)=="function" then
+            pcall(keyDown,0x47); task.wait(0.03); pcall(keyUp,0x47)      -- real key, like Reco
+        else
+            pcall(function()                                            -- engine-level fallback
+                VIM:SendKeyEvent(true,Enum.KeyCode.G,false,game)
+                task.wait(0.03)
+                VIM:SendKeyEvent(false,Enum.KeyCode.G,false,game)
+            end)
+        end
+    end)
+end
+local function gTick()
+    if not on("autowave") or menuVisible() then return end
+    if os.clock()-lastG<0.5 then return end
+    lastG=os.clock()
+    -- Fire the wave gong remote directly. This is a network call, so it keeps working
+    -- even while the Roblox window is unfocused / alt-tabbed (key input does not).
+    if not endState and workspace:GetAttribute("RundeGongStumm")==false then
+        local g=nearestGong()
+        if g then pcall(function() fire("Runde","GongTreffer",g,"Taste") end) end
+    end
+    -- Also tap G (focused case / anything the key does beyond the gong), Reco-style.
+    tapG()
+end
+-- No clip: drop collision on the character while enabled; restore it when turned off.
+local noclipParts={}
+local function restoreNoclip()
+    for p,orig in pairs(noclipParts) do if p and p.Parent then pcall(function() p.CanCollide=orig end) end end
+    table.clear(noclipParts)
+end
+connect(Run.Stepped,function()
+    if not alive then return end
+    if on("noclip") then
+        local ch=me.Character
+        if ch then
+            for _,p in ipairs(ch:GetDescendants()) do
+                if p:IsA("BasePart") and p.CanCollide then
+                    if noclipParts[p]==nil then noclipParts[p]=true end
+                    p.CanCollide=false
+                end
+            end
+        end
+    elseif next(noclipParts) then
+        restoreNoclip()
+    end
+end)
 local function attr(n) return workspace:GetAttribute(n) end
 local function show(v) return v==nil and "—" or tostring(v) end
 local function updateStats()
@@ -963,21 +1315,21 @@ local function updateStats()
 end
 local function shutdown()
     if not alive then return end
-    alive=false; release(); clearFlight(); restoreSpeed(); Run:UnbindFromRenderStep(renderName)
+    alive=false; release(); clearFlight(); restoreSpeed(); restoreNoclip(); Run:UnbindFromRenderStep(renderName)
     if controller and originalShoot then pcall(function() controller.shoot=originalShoot end) end
     for _,c in ipairs(connections) do pcall(c.Disconnect,c) end
 end
 env[ID]=shutdown
 connect(gui.Destroying,shutdown)
-connect(me.CharacterRemoving,function() resetCombat(); clearFlight(); restoreSpeed() end)
+connect(me.CharacterRemoving,function() resetCombat(); clearFlight(); restoreSpeed(); table.clear(noclipParts) end)
 connect(Run.Heartbeat,function()
     if not alive then return end
     local ok,err=pcall(movementTick)
     if not ok then pcall(function() combatMessage("Movement error: "..tostring(err)) end) end
     local combatOK,combatErr=pcall(combatTick)
     if not combatOK then release(); pcall(function() combatMessage("Combat error: "..tostring(err)) end) end
+    pcall(gTick)
 end)
-info("Lobby Loop","Manual execution always starts with toggles OFF. Auto execute restores active toggles only on server continuation.")
 uiReady=true
 save()
 local wasInGame=false
