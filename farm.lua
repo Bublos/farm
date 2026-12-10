@@ -1,4 +1,4 @@
--- S0ftKillz | Zombie Castle Defense v9 - combat reliability (Max 4.7k+ RPM + Skip All + 0.5s Gong)
+-- S0ftKillz | Zombie Castle Defense v9 - combat reliability (4.7k RPM + Skip All + Perma 0.5s Gong)
 local selfSource, transferredSettings = ...
 if not game:IsLoaded() then game.Loaded:Wait() end
 -- Gaara UI. Use only where automation is permitted.
@@ -932,18 +932,10 @@ local function combatTick()
     combatMessage((tool:GetAttribute("_reloading")==true and "Reloading | " or "Attacking | ")..chosen.Parent.Name.." | ammo "..tostring(ammo or "?"))
 end
 local function gongTick()
-    if not active("gong") or not inGame() or endState or workspace:GetAttribute("RundeGongStumm")~=false or os.clock()-lastGong<0.5 then return end
+    if not active("gong") or not inGame() or endState or os.clock()-lastGong<0.5 then return end
+    lastGong=os.clock()
     local g=nearestGong()
-    if g then
-        local root,h=rootPart()
-        if not root then return end
-        local pos=g:GetPivot().Position
-        if (root.Position-pos).Magnitude<=12 then
-            lastGong=os.clock(); fire("Runde","GongTreffer",g,"Taste")
-        elseif on("loop") and not valid(locked) then
-            lastGong=os.clock(); h:MoveTo(pos)
-        end
-    end
+    fire("Runde","GongTreffer",g,"Taste")
 end
 local function attr(n) return workspace:GetAttribute(n) end
 local function show(v) return v==nil and "—" or tostring(v) end
@@ -1006,3 +998,6 @@ task.spawn(function()
     end
 end)
 task.spawn(function() while alive do pcall(updateStats); task.wait(1) end end)
+```[cite: 1]
+
+If the game only listens for a physical `G` key press or requires a specific gong model argument on the server, let me know and we can add a `VirtualInputManager` `G` key tap as well.
