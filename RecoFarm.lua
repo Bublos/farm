@@ -25,6 +25,12 @@ local config={speed=32,flySpeed=55,height=22,flyKey="F",quickKey="T",nrPixels=3,
 local enabled={}
 local uiReady=false
 local pendingWorld,pendingLevel=nil,nil
+-- Show the game's internal world id ("Welt3") as plain English ("World 3") in the UI,
+-- while keeping the real id as the stored value so the game logic still matches.
+local function worldLabel(id)
+    local n=tostring(id or ""):match("^Welt(%d+)$")
+    return n and ("World "..n) or tostring(id)
+end
 local configFile="S0ftKillz_ZCD_v2_settings.json"
 local function applySettings(raw,restoreToggles)
     local ok,d=pcall(Http.JSONDecode,Http,raw)
@@ -291,7 +297,7 @@ local function buildUI()
             local value=o.Default or (o.Options and o.Options[1])
             local ctl={}
             function ctl:Get() return value end
-            function ctl:Set(v,skip) value=v; btn.Text=tostring(v).."  v"; if not skip and o.Callback then o.Callback(v) end end
+            function ctl:Set(v,skip) value=v; btn.Text=(o.Display and o.Display(v) or tostring(v)).."  v"; if not skip and o.Callback then o.Callback(v) end end
             btn.MouseButton1Click:Connect(function()
                 local old=root:FindFirstChild("DropPopup"); if old then old:Destroy(); return end
                 local shade=Instance.new("TextButton"); shade.Name="DropPopup"; shade.Text=""; shade.BackgroundTransparency=1; shade.Size=UDim2.fromScale(1,1); shade.ZIndex=60; shade.Parent=root
@@ -306,7 +312,7 @@ local function buildUI()
                 local pd=Instance.new("UIPadding"); pd.PaddingTop=UDim.new(0,3); pd.PaddingLeft=UDim.new(0,3); pd.PaddingRight=UDim.new(0,3); pd.Parent=sc
                 for _,opt in ipairs(o.Options or {}) do
                     local ob=Instance.new("TextButton"); ob.Size=UDim2.new(1,-6,0,30); ob.BackgroundColor3=(opt==value) and C.accentDim or C.track
-                    ob.Text=tostring(opt); ob.TextColor3=C.text; ob.Font=Enum.Font.GothamMedium; ob.TextSize=14; ob.ZIndex=63; ob.Parent=sc; corner(ob,6)
+                    ob.Text=(o.Display and o.Display(opt) or tostring(opt)); ob.TextColor3=C.text; ob.Font=Enum.Font.GothamMedium; ob.TextSize=14; ob.ZIndex=63; ob.Parent=sc; corner(ob,6)
                     ob.MouseButton1Click:Connect(function() ctl:Set(opt); shade:Destroy() end)
                 end
                 shade.MouseButton1Click:Connect(function() shade:Destroy() end)
@@ -416,7 +422,7 @@ local function slider(page,key,name,min,max)
     tabs[page]:AddSlider({Name=name,Min=min,Max=max,Default=config[key],Flag=key,Callback=function(v) config[key]=v; if key=="level" then pendingWorld,pendingLevel=nil,nil end; save() end})
 end
 local function drop(page,key,name,options)
-    tabs[page]:AddDropdown({Name=name,Options=options,Default=config[key],Flag=key,Callback=function(v) config[key]=v; if key=="world" then pendingWorld,pendingLevel=nil,nil end; save() end})
+    tabs[page]:AddDropdown({Name=name,Options=options,Default=config[key],Flag=key,Display=(key=="world") and worldLabel or nil,Callback=function(v) config[key]=v; if key=="world" then pendingWorld,pendingLevel=nil,nil end; save() end})
 end
 local function info(page,text) return tabs[page]:AddLabel(text) end
 local function button(page,text,fn) return tabs[page]:AddButton({Name=text,Callback=fn}) end
@@ -552,6 +558,24 @@ local function target(requireVisible)
         if not requireVisible then return entry.part end
         if cam then local p=aimPart(entry.part.Parent,cam.CFrame.Position,tool); if p then return p end end
     end
+end
+-- Geometric aim part (no line-of-sight / shot check). Used as a fallback for the
+-- visible aim lock so it still snaps to enemies whose custom rig or collision makes
+-- the strict shot test fail - notably raid bosses. Aim lock only points the camera,
+-- so it does not need a verified shot the way silent aim / auto-shoot do.
+local function aimPartLoose(z)
+    if not z then return nil end
+    for _,name in ipairs({"Head","UpperTorso","Torso","HumanoidRootPart","LowerTorso"}) do
+        local p=z:FindFirstChild(name)
+        if p and p:IsA("BasePart") and valid(p) then return p end
+    end
+    return z.PrimaryPart
+end
+local function targetLoose()
+    local root=rootPart(); if not root then return nil end
+    local list=zombieList(root)
+    if list[1] then return aimPartLoose(list[1].part.Parent) end
+    return nil
 end
 local chosen,locked,farmGoal=nil,nil,nil
 local lastPlan=0
@@ -760,7 +784,7 @@ drop("Autofarm","world","Starting world",{"Welt1","Welt2","Welt3","Welt4","Welt5
 slider("Autofarm","level","Starting stage",1,10)
 drop("Autofarm","difficulty","Difficulty",{"Normal","Hard","Nightmare"})
 drop("Autofarm","cycle","After winning",{"Same stage","Next stage","Progress through worlds"})
-local progressLabel=info("Autofarm","Progress target: "..config.world.." / Stage "..tostring(config.level))
+local progressLabel=info("Autofarm","Progress target: "..worldLabel(config.world).." / Stage "..tostring(config.level))
 drop("Autofarm","finish","Transition",{"Return to lobby","Direct replay / next"})
 toggle("Autofarm","autoExecute","Auto execute + restore configs")
 autoExecLabel=info("Autofarm",type(queueTeleport)=="function" and (continued and "Auto execute | settings resumed" or "Optional | enable to resume after server teleport") or "Auto execute unavailable: executor has no teleport queue")
@@ -779,11 +803,10 @@ toggle("Aim","aim","Visible aim lock")
 toggle("Aim","silent","Silent aim (normal shot redirect)")
 info("Aim",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
 -- ===== Movement folder =====
-toggle("Movement","fly","Fly mode","WASD / joystick to move, Space up, Shift down")
+toggle("Movement","fly","Fly mode + no clip","WASD / joystick to move, Space up, Shift down. Flies through walls.")
 slider("Movement","flySpeed","Fly speed",15,120)
 controls.flyKey=tabMove:AddKeybind({Name="Fly toggle key",Default=config.flyKey or "F",Callback=function(k) config.flyKey=k; save() end})
 config.flyKey=controls.flyKey:Get()
-toggle("Movement","noclip","No clip (walk through walls)")
 -- ===== No recoil folder =====
 toggle("No recoil","norecoil","No recoil (manual shooting)")
 slider("No recoil","nrPixels","No-recoil strength (px down)",1,30)
@@ -902,7 +925,7 @@ local function finishRound()
             vote="Replay"
         end
         config.world,config.level=pendingWorld,pendingLevel
-        progressLabel:Set("Progress target: "..config.world.." / Stage "..tostring(config.level))
+        progressLabel:Set("Progress target: "..worldLabel(config.world).." / Stage "..tostring(config.level))
         if stopAtEnd then
             progressLabel:Set("All 8 worlds completed | returning to lobby")
             setToggle("loop",false)
@@ -1115,7 +1138,7 @@ local function lobbyTick()
                 local allowed=false
                 for _,w in pairs(s.Welten or {}) do if w.Name==wantWorld and w.Frei then allowed=true; break end end
                 if allowed then send("Welt",wantWorld); return end
-                status:Set("Waiting for "..tostring(wantWorld).." unlock | target preserved"); return
+                status:Set("Waiting for "..worldLabel(wantWorld).." unlock | target preserved"); return
             end
             local open=tonumber(s.Offen) or 0
             if open<1 then status:Set("Waiting for unlocked stages"); return end
@@ -1146,7 +1169,7 @@ local function lobbyTick()
         pendingWorld,pendingLevel=lastSelectedWorld,lastSelectedLevel
         config.world,config.level=pendingWorld,pendingLevel; save()
     end
-    progressLabel:Set("Progress target: "..tostring(s.Welt).." / Stage "..tostring(s.Level))
+    progressLabel:Set("Progress target: "..worldLabel(s.Welt).." / Stage "..tostring(s.Level))
     if startAttempts>=3 then
         status:Set("Start not confirmed after 3 attempts | check game notice; toggle loop off/on to retry")
         return
@@ -1219,7 +1242,7 @@ local function combatTick()
         end
     else
         locked,farmGoal=nil,nil
-        chosen=target(true)
+        chosen=target(true) or (on("aim") and targetLoose()) or nil
     end
     if not chosen then release(); combatMessage("Waiting for visible zombies"); return end
     if not active("shoot") then release(); combatMessage("Tracking "..chosen.Parent.Name.." | auto shoot off"); return end
@@ -1290,7 +1313,8 @@ local function gTick()
     -- Also tap G (focused case / anything the key does beyond the gong), Reco-style.
     tapG()
 end
--- No clip: drop collision on the character while enabled; restore it when turned off.
+-- No clip is merged into Fly: while Fly mode is on, the character's collision is dropped
+-- so you pass through walls; it is restored the moment Fly turns off.
 local noclipParts={}
 local function restoreNoclip()
     for p,orig in pairs(noclipParts) do if p and p.Parent then pcall(function() p.CanCollide=orig end) end end
@@ -1298,7 +1322,7 @@ local function restoreNoclip()
 end
 connect(Run.Stepped,function()
     if not alive then return end
-    if on("noclip") then
+    if on("fly") then
         local ch=me.Character
         if ch then
             for _,p in ipairs(ch:GetDescendants()) do
