@@ -1000,4 +1000,3 @@ end)
 task.spawn(function() while alive do pcall(updateStats); task.wait(1) end end)
 ```[cite: 1]
 
-If the game only listens for a physical `G` key press or requires a specific gong model argument on the server, let me know and we can add a `VirtualInputManager` `G` key tap as well.
