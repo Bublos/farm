@@ -151,7 +151,7 @@ local function buildUI()
         if not ok or not sg.Parent then pcall(function() sg.Parent=pg end) end
 
         local root=Instance.new("Frame")
-        root.Name="Window"; root.Size=UDim2.fromOffset(480,500); root.Position=UDim2.new(0.5,-240,0.5,-250)
+        root.Name="Window"; root.Size=UDim2.fromOffset(600,520); root.Position=UDim2.new(0.5,-300,0.5,-260)
         root.BackgroundColor3=C.bg; root.BorderSizePixel=0; root.Active=true; root.Parent=sg
         corner(root,12); stroke(root,C.stroke,1.5)
 
@@ -213,7 +213,7 @@ local function buildUI()
         local min=false
         minBtn.MouseButton1Click:Connect(function()
             min=not min; content.Visible=not min; bg.Visible=not min
-            root.Size=min and UDim2.fromOffset(480,46) or UDim2.fromOffset(480,500)
+            root.Size=min and UDim2.fromOffset(600,46) or UDim2.fromOffset(600,520)
             minBtn.Text=min and "+" or "-"
         end)
         -- Right Shift hides / shows the whole menu.
