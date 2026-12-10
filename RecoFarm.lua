@@ -32,6 +32,7 @@ local function worldLabel(id)
     return n and ("World "..n) or tostring(id)
 end
 local configFile="S0ftKillz_ZCD_v2_settings.json"
+local cfgKey=ID.."_cfg"   -- in-memory settings cache (survives re-injects even without file access)
 local function applySettings(raw,restoreToggles)
     local ok,d=pcall(Http.JSONDecode,Http,raw)
     if not ok or type(d)~="table" then return false end
@@ -50,6 +51,8 @@ if not continued then
     if readfile and isfile then
         pcall(function() if isfile(configFile) then restored=applySettings(readfile(configFile),false) end end)
     end
+    -- Fall back to the in-memory cache (last used values) when there is no saved file.
+    if not restored and type(env[cfgKey])=="string" then restored=applySettings(env[cfgKey],false) end
 end
 -- Auto execute + restore configs is ON by default, so settings resume after teleports.
 if enabled.autoExecute==nil then enabled.autoExecute=true end
@@ -57,7 +60,10 @@ local function snapshot()
     return Http:JSONEncode({config=config,enabled=enabled})
 end
 local function save()
-    if uiReady and writefile then pcall(function() writefile(configFile,snapshot()) end) end
+    if not uiReady then return end
+    local snap=snapshot()
+    env[cfgKey]=snap   -- always keep the in-memory cache current (remembers last used values)
+    if writefile then pcall(function() writefile(configFile,snap) end) end
 end
 local queueTeleport=queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 local queued=false
@@ -400,12 +406,13 @@ local Window=Daley:CreateWindow({Name="Zombie Castle Defense"})
 local gui=Window.Gui
 -- Folders (tabs), created in display order.
 local tabAutofarm=Window:CreateTab("Autofarm")
+local tabRaid=Window:CreateTab("Autoraid")
 local tabAim=Window:CreateTab("Aim")
 local tabMove=Window:CreateTab("Movement")
 local tabReco=Window:CreateTab("No recoil")
 local tabs=setmetatable({
     ["Autofarm"]=tabAutofarm, ["Combat"]=tabAutofarm, ["Lobby Loop"]=tabAutofarm, ["Rounds"]=tabAutofarm,
-    ["Aim"]=tabAim, ["Movement"]=tabMove, ["No recoil"]=tabReco,
+    ["Autoraid"]=tabRaid, ["Aim"]=tabAim, ["Movement"]=tabMove, ["No recoil"]=tabReco,
 },{__index=function() return tabAutofarm end})
 local controls={}
 local function toggle(page,key,name,desc)
@@ -820,10 +827,13 @@ quickBtn=button("Autofarm","Quick farm: OFF  (tap to start)",function()
 end)
 controls.quickKey=tabAutofarm:AddKeybind({Name="Quick farm toggle key",Default=config.quickKey or "T",Callback=function(k) config.quickKey=k; save() end})
 config.quickKey=controls.quickKey:Get()
+-- Controlled by the Quick farm key (T), shown directly under it:
 toggle("Autofarm","loop","Full gameplay loop (teleport + hover autofarm)")
-slider("Autofarm","height","Hover height",10,70)
+toggle("Autofarm","retry","Auto retry on defeat")
 toggle("Autofarm","autowave","Auto wave (spam G)")
-toggle("Autofarm","raidfarm","Auto raid replay (Play Again on boss death)")
+slider("Autofarm","height","Hover height",10,70)
+-- World settings
+info("Autofarm","—  World settings  —")
 drop("Autofarm","world","Starting world",{"Welt1","Welt2","Welt3","Welt4","Welt5","Welt6","Welt7","Welt8"})
 slider("Autofarm","level","Starting stage",1,10)
 drop("Autofarm","difficulty","Difficulty",{"Normal","Hard","Nightmare"})
@@ -832,7 +842,8 @@ local progressLabel=info("Autofarm","Progress target: "..worldLabel(config.world
 drop("Autofarm","finish","Transition",{"Return to lobby","Direct replay / next"})
 toggle("Autofarm","autoExecute","Auto execute + restore configs")
 autoExecLabel=info("Autofarm",type(queueTeleport)=="function" and (continued and "Auto execute | settings resumed" or "Optional | enable to resume after server teleport") or "Auto execute unavailable: executor has no teleport queue")
-toggle("Autofarm","retry","Auto retry on defeat")
+-- Defeat / victory / lobby
+info("Autofarm","—  Defeat / victory / lobby  —")
 toggle("Autofarm","lobby","Auto return to lobby")
 toggle("Autofarm","replay","Auto replay on victory")
 button("Autofarm","Remember lobby entrance position",function()
@@ -842,9 +853,12 @@ button("Autofarm","Remember lobby entrance position",function()
 end)
 button("Autofarm","Clear saved lobby entrance",function() config.lobbyPoint=nil; save() end)
 status=info("Autofarm",continued and "Resuming your selected settings..." or "Idle | choose settings, then enable Full gameplay loop")
+-- ===== Autoraid folder =====
+toggle("Autoraid","raidaim","Raid auto lock + shoot (boss only)")
+toggle("Autoraid","raidfarm","Auto raid replay (Play Again on boss death)")
+info("Autoraid","Locks and shoots the raid boss, then presses Play Again when it dies. Enter the raid yourself.")
 -- ===== Aim folder =====
 toggle("Aim","aim","Visible aim lock")
-toggle("Aim","raidaim","Raid auto lock + shoot (boss only)")
 toggle("Aim","silent","Silent aim (normal shot redirect)")
 info("Aim",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
 -- ===== Movement folder =====
