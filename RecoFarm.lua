@@ -518,14 +518,29 @@ local function visible(p)
     local cam=workspace.CurrentCamera
     return cam~=nil and shotHits(cam.CFrame.Position,p,weapon())
 end
+-- Enemy containers. "Zombies" holds normal waves; "RaidKampf" holds raid bosses.
+local ENEMY_FOLDERS={"Zombies","RaidKampf"}
 local function zombieList(root)
-    local folder=workspace:FindFirstChild("Zombies")
     local list={}
-    if not (folder and root) then return list end
-    for _,z in ipairs(folder:GetChildren()) do
-        if z:IsA("Model") then
-            local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
-            if p and p:IsA("BasePart") and valid(p) then table.insert(list,{part=p,distance=(p.Position-root.Position).Magnitude}) end
+    if not root then return list end
+    for _,fname in ipairs(ENEMY_FOLDERS) do
+        local folder=workspace:FindFirstChild(fname)
+        if folder then
+            for _,z in ipairs(folder:GetChildren()) do
+                if z:IsA("Model") then
+                    local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
+                    if p and p:IsA("BasePart") and valid(p) then
+                        -- Outside the normal Zombies folder, require a living Humanoid so we
+                        -- only lock onto real enemies (the raid boss), not arena props.
+                        local okEnemy=(fname=="Zombies")
+                        if not okEnemy then
+                            local hum=z:FindFirstChildOfClass("Humanoid")
+                            okEnemy=hum~=nil and hum.Health>0
+                        end
+                        if okEnemy then table.insert(list,{part=p,distance=(p.Position-root.Position).Magnitude}) end
+                    end
+                end
+            end
         end
     end
     table.sort(list,function(a,b) return a.distance<b.distance end)
