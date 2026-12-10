@@ -15,7 +15,7 @@ local ID="S0ftKillz_ZCD_v2"
 -- Auto execute re-runs this script after each server teleport by re-downloading it.
 -- IMPORTANT: set SCRIPT_URL to the RAW link where YOU host THIS file, otherwise
 -- auto execute will reload the original script instead of your edited one.
-local SCRIPT_URL="https://raw.githubusercontent.com/Bublos/farm/main/farm.lua"
+local SCRIPT_URL="https://raw.githubusercontent.com/Bublos/farm/main/RecoFarm.lua"
 local env=(getgenv and getgenv()) or _G
 if type(env[ID])=="function" then pcall(env[ID]) end
 local alive=true
