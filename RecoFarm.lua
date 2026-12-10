@@ -155,16 +155,32 @@ local function buildUI()
         root.BackgroundColor3=C.bg; root.BorderSizePixel=0; root.Active=true; root.Parent=sg
         corner(root,12); stroke(root,C.stroke,1.5)
 
-        -- "Bublos" watermark behind the panels (cursive font + soft outline, like the logo)
-        local wm=Instance.new("TextLabel")
-        wm.Name="Watermark"; wm.BackgroundTransparency=1
-        wm.Size=UDim2.new(1,-28,1,-28); wm.Position=UDim2.fromOffset(14,14)
-        wm.Text="Bublos"; wm.Font=Enum.Font.Fondamento
-        wm.TextColor3=C.accent; wm.TextTransparency=0.8; wm.TextSize=150
-        wm.TextXAlignment=Enum.TextXAlignment.Right; wm.TextYAlignment=Enum.TextYAlignment.Bottom
-        wm.ZIndex=0; wm.Parent=root
-        local wmStroke=Instance.new("UIStroke"); wmStroke.Color=Color3.fromRGB(120,22,70)
-        wmStroke.Thickness=2; wmStroke.Transparency=0.55; wmStroke.Parent=wm
+        -- Cute pink kitty watermark, drawn from shapes, behind the panels.
+        local wm=Instance.new("Frame"); wm.Name="Watermark"; wm.BackgroundTransparency=1
+        wm.AnchorPoint=Vector2.new(1,1); wm.Position=UDim2.new(1,-16,1,-12)
+        wm.Size=UDim2.fromOffset(210,180); wm.ZIndex=0; wm.Parent=root
+        local KP=Color3.fromRGB(255,150,198)   -- kitty pink
+        local KO=Color3.fromRGB(70,18,44)      -- outline
+        local KT=0.55                          -- watermark faintness
+        local function kp(w,h,x,y,color,rad,rot)
+            local f=Instance.new("Frame"); f.Size=UDim2.fromOffset(w,h); f.Position=UDim2.fromOffset(x,y)
+            f.BackgroundColor3=color; f.BackgroundTransparency=KT; f.BorderSizePixel=0
+            f.Rotation=rot or 0; f.ZIndex=0; f.Parent=wm
+            if rad then corner(f,rad) end
+            return f
+        end
+        local function kline(f) local s=stroke(f,KO,2); s.Transparency=KT; return f end
+        kline(kp(54,54,46,16,KP,12,45))        -- left ear  (drawn before head so head overlaps it)
+        kline(kp(54,54,110,16,KP,12,45))       -- right ear
+        kline(kp(150,116,30,46,KP,46))         -- head
+        kp(15,21,76,96,KO,7)                    -- left eye
+        kp(15,21,119,96,KO,7)                   -- right eye
+        kp(16,10,97,120,Color3.fromRGB(255,206,110),5)   -- nose
+        kp(40,3,2,106,KO,2,8); kp(42,3,0,118,KO,2,0); kp(40,3,2,130,KO,2,-8)       -- left whiskers
+        kp(40,3,168,106,KO,2,-8); kp(42,3,168,118,KO,2,0); kp(40,3,168,130,KO,2,8) -- right whiskers
+        kline(kp(24,20,120,2,Color3.fromRGB(255,96,164),5,20))   -- bow (right ear)
+        kline(kp(24,20,134,2,Color3.fromRGB(255,96,164),5,-20))
+        kp(10,10,133,8,Color3.fromRGB(255,120,180),4)            -- bow knot
 
         local bar=Instance.new("Frame")
         bar.Size=UDim2.new(1,0,0,46); bar.BackgroundColor3=C.panel; bar.BorderSizePixel=0; bar.Active=true; bar.Parent=root
