@@ -708,6 +708,27 @@ function mapCenter(root)
     return lastCenter
 end
 end
+-- True geometric middle of the map: the centre of the largest flat "floor" part (the arena
+-- ground). Found once and cached. This avoids the enemy-average drifting toward the spawn end.
+local mapGeoCenter
+do
+local geoCenter=nil
+function mapGeoCenter()
+    if geoCenter then return geoCenter end
+    local best,bestArea=nil,0
+    for _,p in ipairs(workspace:GetDescendants()) do
+        if p:IsA("BasePart") then
+            local s=p.Size
+            if s.Y<40 and s.X>40 and s.Z>40 then
+                local area=s.X*s.Z
+                if area>bestArea then best,bestArea=p,area end
+            end
+        end
+    end
+    if best then geoCenter=best.Position end
+    return geoCenter
+end
+end
 -- Shot-delivery decision. The map-centre perch and the raid boss are hit by silent aim
 -- (shot redirect) with NO visible camera lock, when the client supports it.
 local silentAvailable=false
@@ -1441,13 +1462,15 @@ local function combatTick()
             -- aim deliver the shots (boss first, then mobs nearest the heart). Anchor is cached
             -- so it never re-jumps; it only recomputes on a new battle or an altitude change.
             if not perchAnchor or perchAnchorAlt~=config.altitude then
-                local center=mapCenter(root)
-                if center then
-                    perchAnchor=Vector3.new(center.X,center.Y+math.clamp(config.altitude,80,600),center.Z)
-                    perchAnchorAlt=config.altitude
-                end
+                local geo=mapGeoCenter()            -- true map middle (X,Z)
+                local center=mapCenter(root)        -- enemy centroid, used for a sensible height
+                local cx=(geo and geo.X) or (center and center.X) or root.Position.X
+                local cz=(geo and geo.Z) or (center and center.Z) or root.Position.Z
+                local cy=(center and center.Y) or (geo and geo.Y) or root.Position.Y
+                perchAnchor=Vector3.new(cx,cy+math.clamp(config.altitude,80,600),cz)
+                perchAnchorAlt=config.altitude
             end
-            if not perchAnchor then release(); combatMessage("Perch | waiting for enemies to anchor"); return end
+            if not perchAnchor then release(); combatMessage("Perch | locating map centre"); return end
             farmGoal=perchAnchor
             local tpart=smartTarget(root)
             locked=tpart            -- may be nil between waves; the perch is still held below
