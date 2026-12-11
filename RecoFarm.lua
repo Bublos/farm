@@ -988,6 +988,76 @@ local function velocity(root,v)
     end
     flightVelocity.VectorVelocity=v
 end
+-- Proc-spot (raids): both the <20-stud and >50-stud damage buffs can be up at once because a
+-- raid boss is huge - its NEAREST part can be within 20 studs while its FARTHEST part is past
+-- 50. The indicator shows this live; auto-park flies you to and holds the nearest such spot.
+local raidParkGoal,updateProcIndicator
+do
+    local function nearestBoss(myPos)
+        local f=workspace:FindFirstChild("RaidKampf"); if not f then return nil end
+        local best,bd=nil,math.huge
+        for _,z in ipairs(f:GetChildren()) do
+            if z:IsA("Model") and string.find(string.lower(z.Name),"boss",1,true) then
+                local hum=z:FindFirstChildOfClass("Humanoid")
+                local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChildWhichIsA("BasePart",true)
+                if hum and hum.Health>0 and p and valid(p) then
+                    local d=(p.Position-myPos).Magnitude
+                    if d<bd then best,bd=z,d end
+                end
+            end
+        end
+        return best
+    end
+    local function nearFar(boss,myPos)
+        local near,far=math.huge,0
+        for _,p in ipairs(boss:GetDescendants()) do
+            if p:IsA("BasePart") then local d=(p.Position-myPos).Magnitude
+                if d<near then near=d end; if d>far then far=d end end
+        end
+        return near,far
+    end
+    -- A spot ~14 studs off the near edge of the boss, on the side facing you, level with its
+    -- centre: nearest part lands well under 20 and (for a boss wider than ~36 studs) the far
+    -- side is past 50, so both windows open.
+    function raidParkGoal(myPos)
+        local boss=nearestBoss(myPos); if not boss then return nil end
+        local rp=boss:FindFirstChild("HumanoidRootPart") or boss.PrimaryPart or boss:FindFirstChildWhichIsA("BasePart",true)
+        if not rp then return nil end
+        local center=rp.Position
+        local ok,size=pcall(function() return boss:GetExtentsSize() end)
+        local radius=(ok and size) and math.max(size.X,size.Z)/2 or 20
+        local D=radius+14
+        local dir=myPos-center; dir=Vector3.new(dir.X,0,dir.Z)
+        dir=dir.Magnitude>1 and dir.Unit or Vector3.new(0,0,1)
+        return center+dir*D+Vector3.new(0,2,0)
+    end
+    local gui,lbl
+    local function ensureGui()
+        if gui and gui.Parent then return end
+        local host=(gethui and gethui()) or game:FindService("CoreGui") or pg
+        gui=Instance.new("ScreenGui"); gui.Name=ID.."_Proc"; gui.ResetOnSpawn=false
+        gui.IgnoreGuiInset=true; gui.Parent=host
+        lbl=Instance.new("TextLabel"); lbl.Parent=gui
+        lbl.Size=UDim2.new(0,320,0,96); lbl.Position=UDim2.new(0,20,0,180)
+        lbl.BackgroundColor3=Color3.new(0,0,0); lbl.BackgroundTransparency=0.4
+        lbl.TextColor3=Color3.new(1,1,1); lbl.Font=Enum.Font.Code; lbl.TextSize=15
+        lbl.TextXAlignment=Enum.TextXAlignment.Left; lbl.TextYAlignment=Enum.TextYAlignment.Top
+    end
+    function updateProcIndicator()
+        if not on("procind") then if gui then gui:Destroy(); gui=nil; lbl=nil end return end
+        ensureGui()
+        local root=rootPart()
+        if not root then lbl.Text="PROC SPOT: no character"; return end
+        local boss=nearestBoss(root.Position)
+        if not boss then lbl.Text="PROC SPOT: no raid boss"; lbl.TextColor3=Color3.new(1,1,1); return end
+        local near,far=nearFar(boss,root.Position)
+        local both=near<=20 and far>=50
+        lbl.Text=string.format("PROC SPOT - %s\nnearest %5.1f  (<20 %s)\nfarthest %5.1f  (>50 %s)\n%s",
+            boss.Name,near,near<=20 and "Y" or "n",far,far>=50 and "Y" or "n",
+            both and ">> BOTH BUFFS UP <<" or "move to adjust")
+        lbl.TextColor3=both and Color3.fromRGB(80,255,120) or Color3.fromRGB(255,220,120)
+    end
+end
 local function movementTick()
     local root,h=rootPart()
     if not root then clearFlight(); restoreSpeed(); return end
@@ -1000,6 +1070,19 @@ local function movementTick()
         if speedHumanoid~=h then restoreSpeed(); speedHumanoid=h; speedOriginal=h.WalkSpeed end
         h.WalkSpeed=config.speed
     elseif speedHumanoid then restoreSpeed() end
+    -- Auto-park (raids): hold the spot where both damage-boost windows (<20 and >50) are open.
+    if on("procpark") and inGame() and raidActive() and not endState then
+        local goal=raidParkGoal(root.Position)
+        if goal then
+            if (root.Position-goal).Magnitude>2 then
+                root.CFrame=CFrame.new(goal)
+                root.AssemblyLinearVelocity=Vector3.zero
+            end
+            velocity(root,Vector3.zero)
+            root.AssemblyAngularVelocity=Vector3.zero
+            return
+        end
+    end
     local perching=farmEngaged() and silentAvailable and farmGoal~=nil
     if farmEngaged() and inGame() and not endState and farmGoal and (valid(locked) or perching) then
         local pos=farmGoal
@@ -1186,7 +1269,9 @@ status=info("Autofarm",continued and "Resuming your selected settings..." or "Id
 -- ===== Autoraid folder =====
 toggle("Autoraid","raidaim","Raid auto aim + shoot (boss only, silent)")
 toggle("Autoraid","raidfarm","Auto raid replay (Play Again on boss death)")
-info("Autoraid","Silently shoots the raid boss (no camera lock), then presses Play Again when it dies. Enter the raid yourself.")
+toggle("Autoraid","procind","Proc-spot indicator (<20 & >50 dmg windows)")
+toggle("Autoraid","procpark","Auto-park at the proc spot (farming raids)")
+info("Autoraid","Silently shoots the raid boss (no camera lock), then presses Play Again when it dies. Proc-spot parks you where both damage buffs are up. Enter the raid yourself.")
 -- ===== Aim folder =====
 drop("Aim","targetmode","Target mode",{"Smart","Close","Mouse"})
 toggle("Aim","aim","Visible aim lock")
@@ -1778,6 +1863,7 @@ end
 local function shutdown()
     if not alive then return end
     alive=false; release(); clearFlight(); restoreSpeed(); restoreNoclip(); Run:UnbindFromRenderStep(renderName)
+    pcall(function() local g=((gethui and gethui()) or game:FindService("CoreGui") or pg):FindFirstChild(ID.."_Proc"); if g then g:Destroy() end end)
     if controller and originalShoot then pcall(function() controller.shoot=originalShoot end) end
     if controller and originalRecoil then pcall(function() controller.recoil=originalRecoil end) end
     for _,c in ipairs(connections) do pcall(c.Disconnect,c) end
@@ -1792,6 +1878,7 @@ connect(Run.Heartbeat,function()
     local combatOK,combatErr=pcall(combatTick)
     if not combatOK then release(); pcall(function() combatMessage("Combat error: "..tostring(err)) end) end
     pcall(gTick)
+    pcall(updateProcIndicator)
 end)
 uiReady=true
 save()
