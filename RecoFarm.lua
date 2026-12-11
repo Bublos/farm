@@ -1071,25 +1071,28 @@ pcall(function()
             return originalRecoil(self,...)
         end
     end
-    originalShoot=controller.shoot
-    controller.shoot=function(self,...)
-        local cam=workspace.CurrentCamera
-        -- Redirect to the target, fire, restore the camera. Covers plain silent aim,
-        -- the raid boss, and the high perch. Silent-shot paths skip the line-of-sight
-        -- precheck (the boss rig / long perch range fail it) and trust the server.
-        if alive and inGame() and (on("silent") or silentShot()) then
+end)
+-- Packet-level silent aim: when a shot's Shoot:FireServer goes out, rewrite its aim CFrame
+-- (arg3) to point from the muzzle straight at the target. The tool still triggers the shot,
+-- but the camera is never moved. Server applies its own spread around this aim, so hits land
+-- at the target (within the server's spread cone). Covers silent, raid boss and high perch.
+pcall(function()
+    local Shoot=RS:WaitForChild("Blaster",5):WaitForChild("Remotes",5):WaitForChild("Shoot",5)
+    if not (Shoot and hookmetamethod and getnamecallmethod) then return end
+    local old
+    old=hookmetamethod(game,"__namecall",function(self,...)
+        if self==Shoot and getnamecallmethod()=="FireServer"
+           and alive and inGame() and (on("silent") or silentShot()) then
             local t=valid(chosen) and chosen or pickTarget(rootPart()) or (on("raidaim") and raidBossTarget()) or target(true)
-            if cam and t and (silentShot() or visible(t)) then
-                local cf=cam.CFrame
-                cam.CFrame=CFrame.lookAt(cf.Position,t.Position)
-                local results=table.pack(pcall(originalShoot,self,...))
-                if cam.Parent then cam.CFrame=cf end
-                if not results[1] then error(results[2],0) end
-                return table.unpack(results,2,results.n)
+            if t then
+                local a1,a2,a3,a4,a5,a6=...
+                if typeof(a3)=="CFrame" then
+                    return old(self,a1,a2,CFrame.lookAt(a3.Position,t.Position),a4,a5,a6)
+                end
             end
         end
-        return originalShoot(self,...)
-    end
+        return old(self,...)
+    end)
     silentAvailable=true
 end)
 -- No spread: getRayDirections(aimCF, rayCount, SPREAD, seed) scatters each pellet by
