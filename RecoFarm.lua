@@ -746,36 +746,25 @@ local function isBossModel(z)
     if string.find(string.lower(z.Name),"boss",1,true) then return true end
     return z:GetAttribute("Boss")==true
 end
--- The base you defend lives at  <active world>/Marker/Kern  (a Part under a "Marker" folder;
--- the world folder is Welt1..N, so it is located by structure, not a fixed path). The same
--- Marker folder holds Zombie_Spawn, which with the Kern gives the true middle of the path.
-local markerCache,scanNext=nil,0
-local function findMarker()
-    if markerCache and markerCache.Parent then return markerCache end
-    markerCache=nil
-    if os.clock()<scanNext then return nil end   -- throttle full scans when not found
-    scanNext=os.clock()+1
+-- The base you defend is a Part named "Kern" under a "Marker" folder (<world>/Marker/Kern).
+-- Several worlds can be loaded at once, so we pick the Kern NEAREST the live enemies (ref) —
+-- that is guaranteed to be the active world's base, never an off-map one. Cached + throttled.
+local kernCache,kernNext=nil,0
+local function heartPos(ref)
+    if kernCache and kernCache.Parent and (not ref or (kernCache.Position-ref).Magnitude<2500) then
+        return kernCache.Position
+    end
+    if os.clock()<kernNext then return kernCache and kernCache.Parent and kernCache.Position or nil end
+    kernNext=os.clock()+1
+    local best,bestd=nil,math.huge
     for _,o in ipairs(workspace:GetDescendants()) do
-        if o:IsA("Folder") and o.Name=="Marker" and o:FindFirstChild("Kern") then markerCache=o; break end
+        if o:IsA("BasePart") and o.Name=="Kern" and o.Parent and o.Parent.Name=="Marker" then
+            local d=ref and (o.Position-ref).Magnitude or 0
+            if d<bestd then best,bestd=o,d end
+        end
     end
-    return markerCache
-end
-local function heartPart()
-    local m=findMarker()
-    local k=m and m:FindFirstChild("Kern")
-    return (k and k:IsA("BasePart")) and k or nil
-end
-local function heartPos()
-    local k=heartPart()
-    return k and k.Position
-end
-local function avgPos(folder)
-    if not folder then return nil end
-    local sum,n=Vector3.zero,0
-    for _,p in ipairs(folder:GetDescendants()) do
-        if p:IsA("BasePart") then sum=sum+p.Position; n=n+1 end
-    end
-    return n>0 and sum/n or nil
+    if best then kernCache=best end
+    return kernCache and kernCache.Position
 end
 local function nearestModel(root,wantBoss,refPos)
     refPos=refPos or root.Position
@@ -802,17 +791,20 @@ function smartTarget(root)
     if not root then return nil end
     local boss=nearestModel(root,true)
     if boss then return boss end
-    return nearestModel(root,false,heartPos())
+    return nearestModel(root,false,heartPos(mapCenter(root)))
 end
--- Middle of the map = midpoint between the Kern and the zombie spawn (i.e. mid-path), so the
--- perch sits over the lane, not at the spawn end. Falls back to the arena ground / enemy centre.
+-- Middle of the map, derived ONLY from live positions so it can never land off-map:
+-- the midpoint between where the enemies currently are and the base (Kern) nearest them.
+-- Waits for live enemies before anchoring; if no base is found it just stays over the enemies.
 function mapMid(root)
-    local m=findMarker()
-    local heart=heartPos()
-    local spawn=avgPos(m and m:FindFirstChild("Zombie_Spawn"))
-    if heart and spawn then return (heart+spawn)/2 end
-    if heart then return heart end
-    return mapGeoCenter() or mapCenter(root)
+    local center=mapCenter(root)           -- live enemy centroid (always on the active map)
+    if not center then return nil end       -- no enemies yet -> wait, don't guess
+    local heart=heartPos(center)            -- the Kern nearest the enemies = the live base
+    if heart then
+        local mid=(center+heart)/2
+        if (mid-center).Magnitude<2500 then return mid end   -- sanity clamp near the action
+    end
+    return center
 end
 end
 local chosen,locked,farmGoal=nil,nil,nil
