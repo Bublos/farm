@@ -1046,48 +1046,51 @@ do
         dir=dir.Magnitude>1 and dir.Unit or Vector3.new(0,0,1)
         return center+dir*D+Vector3.new(0,2,0)
     end
-    -- Auto-dodge: boss attack telegraphs are models named "Zone*" under workspace.RaidEffekte
-    -- (red cylinder markers). We read each one's horizontal centre + radius from its bounding
-    -- box and keep the player outside them (plus a buffer).
-    local BUFFER=9        -- clearance added to a telegraph's radius for the danger test
-    local MARGIN=7        -- extra clearance required of a LANDING spot (so we don't hop again)
-    local MIN_RADIUS=22   -- telegraphs grow from tiny to full; treat every one as at least this
-                          -- big so we leave a spot that spawned under us BEFORE it expands
-    -- Remember the largest radius each telegraph has reached (keyed weakly so destroyed zones
-    -- drop out), so a mid-animation bounding-box dip can't make us think it shrank.
-    local grew=setmetatable({},{__mode="k"})
-    local function zones()
+    -- Auto-dodge: boss attack telegraphs are models named "Zone*" under workspace.RaidEffekte.
+    -- They can be round discs OR long thin star beams, so we work from each telegraph PART's
+    -- real geometry (its oriented box), not a circle - otherwise a long beam reads as a giant
+    -- disc and we flee the whole arena. A spot is dangerous if it is within BUFFER of any
+    -- telegraph part's surface (measured horizontally, at the part's own height).
+    local BUFFER=11       -- clearance from a telegraph's edge for the danger test
+    local MARGIN=6        -- extra clearance required of a LANDING spot (so we don't hop again)
+    local MINPART=3.5     -- ignore decorative bits smaller than this (studs, horizontal)
+    local function dangerParts()
         local f=workspace:FindFirstChild("RaidEffekte"); local out={}
         if not f then return out end
         for _,z in ipairs(f:GetChildren()) do
-            local nm=z.Name
-            if type(nm)=="string" and string.sub(nm,1,4)=="Zone" then
-                local ok,cf,size=pcall(function() return z:GetBoundingBox() end)
-                if ok and cf and size then
-                    local cur=math.max(size.X,size.Z)/2
-                    local seen=math.max(grew[z] or 0,cur); grew[z]=seen
-                    out[#out+1]={x=cf.Position.X,z=cf.Position.Z,r=math.max(seen,MIN_RADIUS)}
+            if type(z.Name)=="string" and string.sub(z.Name,1,4)=="Zone" then
+                for _,p in ipairs(z:GetDescendants()) do
+                    if p:IsA("BasePart") and math.max(p.Size.X,p.Size.Z)>=MINPART then
+                        out[#out+1]=p
+                        if #out>=140 then return out end
+                    end
                 end
             end
         end
         return out
     end
-    -- Inside the danger ring (radius + BUFFER + extra) of any telegraph?
-    local function inside(px,pz,zs,extra)
-        for _,d in ipairs(zs) do
-            local dx,dz=px-d.x,pz-d.z
-            local reach=d.r+BUFFER+(extra or 0)
-            if dx*dx+dz*dz<reach*reach then return true end
+    -- Horizontal distance from (px,pz) to the closest surface point of any telegraph part < reach?
+    local function inside(px,pz,ps,extra)
+        local reach=BUFFER+(extra or 0); reach=reach*reach
+        for _,p in ipairs(ps) do
+            if p.Parent then
+                local lp=p.CFrame:PointToObjectSpace(Vector3.new(px,p.Position.Y,pz))
+                local h=p.Size/2
+                local cp=p.CFrame:PointToWorldSpace(Vector3.new(
+                    math.clamp(lp.X,-h.X,h.X),math.clamp(lp.Y,-h.Y,h.Y),math.clamp(lp.Z,-h.Z,h.Z)))
+                local dx,dz=cp.X-px,cp.Z-pz
+                if dx*dx+dz*dz<reach then return true end
+            end
         end
         return false
     end
     -- Nearest horizontal point to (px,pz) that clears every telegraph with MARGIN to spare.
-    local function nearestSafe(px,pz,zs)
-        for radius=10,180,7 do
+    local function nearestSafe(px,pz,ps)
+        for radius=8,180,6 do
             for i=0,23 do
                 local a=(i/24)*2*math.pi
                 local cx,cz=px+math.cos(a)*radius,pz+math.sin(a)*radius
-                if not inside(cx,cz,zs,MARGIN) then return cx,cz end
+                if not inside(cx,cz,ps,MARGIN) then return cx,cz end
             end
         end
         return px,pz
@@ -1108,8 +1111,8 @@ do
     -- nearest safe point ON the boss's proc ring (same band auto-park uses) so the damage buff is
     -- kept; only if that whole ring is covered do we escape to the nearest safe spot anywhere.
     function dodgeNow(myPos)
-        local zs=zones()
-        if #zs==0 or not inside(myPos.X,myPos.Z,zs,0) then return nil end
+        local ps=dangerParts()
+        if #ps==0 or not inside(myPos.X,myPos.Z,ps,0) then return nil end
         local sx,sz
         local boss=nearestBoss(myPos)
         if boss then
@@ -1122,7 +1125,7 @@ do
                 for i=0,35 do
                     local a=(i/36)*2*math.pi
                     local cx,cz=center.X+math.cos(a)*ring,center.Z+math.sin(a)*ring
-                    if not inside(cx,cz,zs,MARGIN) then
+                    if not inside(cx,cz,ps,MARGIN) then
                         local dx,dz=cx-myPos.X,cz-myPos.Z
                         local d=dx*dx+dz*dz
                         if d<bestD then bestD=d; sx,sz=cx,cz end
@@ -1130,7 +1133,7 @@ do
                 end
             end
         end
-        if not sx then sx,sz=nearestSafe(myPos.X,myPos.Z,zs) end   -- ring fully covered -> escape
+        if not sx then sx,sz=nearestSafe(myPos.X,myPos.Z,ps) end   -- ring fully covered -> escape
         local y=myPos.Y
         local gy=groundY(sx,sz,myPos.Y)
         if gy and y<gy+3 then y=gy+4 end   -- only lift when we'd clip/sink; keep height if flying
@@ -1138,9 +1141,9 @@ do
     end
     -- Nudge a desired goal out of any telegraph (keeps auto-park from parking in the fire).
     function safeGoal(pos)
-        local zs=zones()
-        if #zs==0 or not inside(pos.X,pos.Z,zs,0) then return pos end
-        local sx,sz=nearestSafe(pos.X,pos.Z,zs)
+        local ps=dangerParts()
+        if #ps==0 or not inside(pos.X,pos.Z,ps,0) then return pos end
+        local sx,sz=nearestSafe(pos.X,pos.Z,ps)
         return Vector3.new(sx,pos.Y,sz)
     end
     local gui,lbl
