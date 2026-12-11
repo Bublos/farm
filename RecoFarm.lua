@@ -777,8 +777,17 @@ local function isCrystal(z)
     local zt=z:GetAttribute("ZombieType")
     return zt~=nil and tostring(zt):lower()=="boss"
 end
-local function targetable(z)                     -- skip invulnerable enemies and healing crystals
-    return z:GetAttribute("Unverwundbar")~=true and not isCrystal(z)
+-- Boss/elite enemies are the only ones that carry the Unverwundbar invuln-phase attribute at
+-- all (false while vulnerable, true while shielded). Ordinary mobs don't have it (nil). That is
+-- the cross-world, name-free boss marker. The healing crystal is handled separately (isCrystal).
+local function isBoss(z)
+    return not isCrystal(z) and z:GetAttribute("Unverwundbar")~=nil
+end
+local function targetable(z)
+    -- Crystals must be destroyed to expose the boss, so they are always worth shooting.
+    if isCrystal(z) then return true end
+    -- Everything else: skip only while it is actually invulnerable.
+    return z:GetAttribute("Unverwundbar")~=true
 end
 -- The base you defend is a Part named "Kern" under a "Marker" folder (<world>/Marker/Kern).
 -- Several worlds can be loaded at once, so we pick the Kern NEAREST the live enemies (ref) —
@@ -800,58 +809,37 @@ local function heartPos(ref)
     if best then kernCache=best end
     return kernCache and kernCache.Position
 end
-local function nearestModel(root,refPos)
-    refPos=refPos or root.Position
+-- Nearest living, shootable enemy to refPos whose model satisfies pred(). Crystals have no
+-- Humanoid (they are built from "Kern" parts), so the part lookup falls back to any BasePart.
+local function nearestOf(refPos,pred)
     local best,bestd=nil,math.huge
     for _,src in ipairs({"RaidKampf","Zombies"}) do
         local f=workspace:FindFirstChild(src)
         if f then for _,z in ipairs(f:GetChildren()) do
-            if z:IsA("Model") and targetable(z) then
+            if z:IsA("Model") and targetable(z) and pred(z) then
                 local hum=z:FindFirstChildOfClass("Humanoid")
-                local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
-                if (not hum or hum.Health>0) and p and p:IsA("BasePart") and valid(p) then
-                    local d=(p.Position-refPos).Magnitude
+                local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head") or z:FindFirstChildWhichIsA("BasePart",true)
+                if (not hum or hum.Health>0) and p and valid(p) then
+                    local d=refPos and (p.Position-refPos).Magnitude or 0
                     if d<bestd then best,bestd=z,d end
                 end
             end
         end end
     end
-    return best and aimPartLoose(best)
+    return best
 end
--- Boss = the toughest thing on the field: by far the highest-MaxHealth living enemy. Detected
--- by HP (not name, which is world-specific, and not ZombieType, which marks the crystal). We
--- only call something a boss when its MaxHealth is clearly above the pack (>= BOSS_MULT x the
--- median), so an ordinary wave with no boss never falsely flags one.
-local BOSS_MULT=4
-local function findBoss()
-    local top,topMax,hums=nil,0,{}
-    for _,src in ipairs({"RaidKampf","Zombies"}) do
-        local f=workspace:FindFirstChild(src)
-        if f then for _,z in ipairs(f:GetChildren()) do
-            if z:IsA("Model") and targetable(z) then
-                local h=z:FindFirstChildOfClass("Humanoid")
-                local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
-                if h and h.Health>0 and h.MaxHealth>0 and p and p:IsA("BasePart") and valid(p) then
-                    hums[#hums+1]=h.MaxHealth
-                    if h.MaxHealth>topMax then top,topMax=z,h.MaxHealth end
-                end
-            end
-        end end
-    end
-    if not top or #hums<2 then return nil end
-    table.sort(hums)
-    local med=hums[math.ceil(#hums/2)]
-    if med and med>0 and topMax>=med*BOSS_MULT then return top end
-    return nil
-end
--- Boss first (whoever is nearest you); once no boss is alive, the mobs CLOSEST TO THE HEART
--- (the Kern) are shot first — the ones about to leak. Falls back to nearest-to-you only if
--- the Kern can't be found.
+local function anyEnemy() return true end
+-- Priority: 1) the boss's healing crystals (must die to expose the boss), 2) the boss / elite
+-- while it is vulnerable (its invulnerable phase is skipped by targetable), 3) the mob CLOSEST
+-- TO THE HEART (the Kern) — the one about to leak. Crystals/boss are picked nearest to you.
 function smartTarget(root)
     if not root then return nil end
-    local boss=findBoss()
-    if boss then return aimPartLoose(boss) end
-    return nearestModel(root,heartPos(mapCenter(root)))
+    local c=nearestOf(root.Position,isCrystal)
+    if c then return aimPartLoose(c) end
+    local b=nearestOf(root.Position,isBoss)
+    if b then return aimPartLoose(b) end
+    local m=nearestOf(heartPos(mapCenter(root)) or root.Position,anyEnemy)
+    return m and aimPartLoose(m) or nil
 end
 -- Middle of the map, derived ONLY from live positions so it can never land off-map:
 -- the midpoint between where the enemies currently are and the base (Kern) nearest them.
