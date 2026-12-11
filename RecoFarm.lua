@@ -1031,9 +1031,11 @@ end)
 do
     local plr=game:GetService("Players").LocalPlayer
     local base=setmetatable({},{__mode="k"})   -- base[tool][attr] = original value
+    -- This game rolls per-weapon stats and stores them as Rolled_* attributes on the Tool
+    -- (Rolled_Spread, Rolled_RateOfFire, Rolled_RecoilMin/Max as Vector2, etc.).
     local function blasterTool()
         local function scan(c) if c then for _,t in ipairs(c:GetChildren()) do
-            if t:IsA("Tool") and t:GetAttribute("rateOfFire")~=nil then return t end end end end
+            if t:IsA("Tool") and (t:GetAttribute("Rolled_RateOfFire")~=nil or t:GetAttribute("WeaponId")~=nil) then return t end end end end
         return scan(plr.Character) or scan(plr:FindFirstChild("Backpack"))
     end
     local function remember(t,name)            -- cache (once) and return the weapon's own value
@@ -1042,22 +1044,27 @@ do
         return base[t][name]
     end
     local function setAttr(t,name,v) if t:GetAttribute(name)~=v then pcall(function() t:SetAttribute(name,v) end) end end
+    local function zeroLike(v)                  -- keep the attribute's own type when zeroing
+        local ty=typeof(v)
+        if ty=="Vector2" then return Vector2.zero elseif ty=="Vector3" then return Vector3.zero elseif ty=="number" then return 0 end
+        return v
+    end
     task.spawn(function()
         while task.wait(0.1) do
             local t=uiReady and blasterTool()
             if t then
-                -- Fire rate: scale rateOfFire up to the 135% the server will honour.
-                local rof=remember(t,"rateOfFire")
-                if rof and rof>0 then
+                -- Fire rate: scale Rolled_RateOfFire up to the 135% the server will honour.
+                local rof=remember(t,"Rolled_RateOfFire")
+                if type(rof)=="number" and rof>0 then
                     local factor=math.clamp((tonumber(config.firerate) or 100)/100,1,1.35)
-                    setAttr(t,"rateOfFire", (factor<=1.0001) and rof or rof*factor)
+                    setAttr(t,"Rolled_RateOfFire", (factor<=1.0001) and rof or rof*factor)
                 end
                 -- No spread / full accuracy: zero the scatter (Accuracy stat -> 100) and the
-                -- camera-kick range; restore the weapon's own values when turned off.
+                -- recoil range; restore the weapon's own values when turned off.
                 local ns=on("nospread")
-                for _,name in ipairs({"spread","recoilMin","recoilMax"}) do
+                for _,name in ipairs({"Rolled_Spread","Rolled_RecoilMin","Rolled_RecoilMax"}) do
                     local orig=remember(t,name)
-                    if orig~=nil then setAttr(t,name, ns and 0 or orig) end
+                    if orig~=nil then setAttr(t,name, ns and zeroLike(orig) or orig) end
                 end
             end
         end
