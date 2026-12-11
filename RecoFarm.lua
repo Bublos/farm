@@ -743,8 +743,13 @@ end
 local smartTarget,mapMid
 do
 local function isBossModel(z)
+    local zt=z:GetAttribute("ZombieType")        -- e.g. Heilsaeule has ZombieType="Boss"
+    if zt~=nil and tostring(zt):lower()=="boss" then return true end
     if string.find(string.lower(z.Name),"boss",1,true) then return true end
     return z:GetAttribute("Boss")==true
+end
+local function targetable(z)                     -- skip invulnerable enemies (Unverwundbar)
+    return z:GetAttribute("Unverwundbar")~=true
 end
 -- The base you defend is a Part named "Kern" under a "Marker" folder (<world>/Marker/Kern).
 -- Several worlds can be loaded at once, so we pick the Kern NEAREST the live enemies (ref) —
@@ -772,7 +777,7 @@ local function nearestModel(root,wantBoss,refPos)
     for _,src in ipairs({"RaidKampf","Zombies"}) do
         local f=workspace:FindFirstChild(src)
         if f then for _,z in ipairs(f:GetChildren()) do
-            if z:IsA("Model") and (isBossModel(z)==wantBoss) then
+            if z:IsA("Model") and (isBossModel(z)==wantBoss) and targetable(z) then
                 local hum=z:FindFirstChildOfClass("Humanoid")
                 local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
                 if (not hum or hum.Health>0) and p and p:IsA("BasePart") and valid(p) then
