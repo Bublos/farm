@@ -1071,12 +1071,12 @@ pcall(function()
             return originalRecoil(self,...)
         end
     end
-    -- Silent aim (proven path): redirect the camera to the target for the one frame the shot
-    -- is computed, fire, then restore it. Invisible on screen. Covers plain silent, the raid
-    -- boss and the high perch. tpshot (below) can additionally relocate the shot origin.
     originalShoot=controller.shoot
     controller.shoot=function(self,...)
         local cam=workspace.CurrentCamera
+        -- Redirect to the target, fire, restore the camera. Covers plain silent aim,
+        -- the raid boss, and the high perch. Silent-shot paths skip the line-of-sight
+        -- precheck (the boss rig / long perch range fail it) and trust the server.
         if alive and inGame() and (on("silent") or silentShot()) then
             local t=valid(chosen) and chosen or pickTarget(rootPart()) or (on("raidaim") and raidBossTarget()) or target(true)
             if cam and t and (silentShot() or visible(t)) then
