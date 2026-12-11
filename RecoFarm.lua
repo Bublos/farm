@@ -1049,7 +1049,7 @@ local function build()
     local function raidParkGoal(myPos)
         if parkCache and os.clock()<parkNext then return parkCache end
         parkNext=os.clock()+0.2
-        parkCache=bothProcSpot(myPos,nil)
+        parkCache=bothProcSpot(myPos,nil,4)   -- sit ~4 studs further out than the inner edge
         return parkCache
     end
     -- Auto-dodge: boss attack telegraphs are models named "Zone*" under workspace.RaidEffekte.
@@ -1125,29 +1125,42 @@ local function build()
         end
         return ns,fc
     end
-    -- Nearest position to myPos that passes BOTH buff checks (surface<=19 AND farthest centre>=51,
-    -- with a small safety margin inside the live 20/50 thresholds). If ps is given, the spot must
-    -- also be clear of telegraphs. Returns nil if no such spot exists (then we don't move there).
-    function bothProcSpot(myPos,ps)
+    -- Nearest position to myPos that passes BOTH buff checks, evaluated AT myPos's height (the live
+    -- buff - and the readout you confirmed - measures from your ground position, not the boss's
+    -- centre height, so we must search at the same Y). surface in [2,19] (inside 20, but not
+    -- clipping into the body) AND farthest part-centre >=51. We sweep real distances out from the
+    -- boss centre rather than guessing from its bounding box. If ps is given the spot must also be
+    -- telegraph-clear. nudgeOut>0 pushes the result a few studs further from the boss (auto-park
+    -- wants a little margin, not the inner edge) as long as it still passes. nil if none exists.
+    function bothProcSpot(myPos,ps,nudgeOut)
         local boss=nearestBoss(myPos); if not boss then return nil end
         local rp=boss:FindFirstChild("HumanoidRootPart") or boss.PrimaryPart or boss:FindFirstChildWhichIsA("BasePart",true)
         if not rp then return nil end
         local center=rp.Position
-        local ok,size=pcall(function() return boss:GetExtentsSize() end)
-        local radius=(ok and size) and math.max(size.X,size.Z)/2 or 20
         local parts={}
         for _,p in ipairs(boss:GetDescendants()) do if p:IsA("BasePart") then parts[#parts+1]=p end end
+        if #parts==0 then return nil end
+        local y=myPos.Y
         local best,bestD=nil,math.huge
-        for _,rad in ipairs({radius+4,radius+7,radius+10,radius+13,radius+16}) do
-            for i=0,23 do
-                local a=(i/24)*2*math.pi
-                local cx,cz=center.X+math.cos(a)*rad,center.Z+math.sin(a)*rad
-                local ns,fc=nsfc(parts,Vector3.new(cx,center.Y+2,cz))
-                if ns<=19 and fc>=51 and (not ps or not inside(cx,cz,ps,MARGIN)) then
-                    local dx,dz=cx-myPos.X,cz-myPos.Z
-                    local d=dx*dx+dz*dz
-                    if d<bestD then bestD=d; best=Vector3.new(cx,center.Y+2,cz) end
+        for i=0,23 do
+            local a=(i/24)*2*math.pi
+            local dx,dz=math.cos(a),math.sin(a)
+            for dist=6,170,5 do
+                local cx,cz=center.X+dx*dist,center.Z+dz*dist
+                local ns,fc=nsfc(parts,Vector3.new(cx,y,cz))
+                if ns>=2 and ns<=19 and fc>=51 and (not ps or not inside(cx,cz,ps,MARGIN)) then
+                    local ex,ez=cx-myPos.X,cz-myPos.Z
+                    local d=ex*ex+ez*ez
+                    if d<bestD then bestD=d; best=Vector3.new(cx,y,cz) end
                 end
+            end
+        end
+        if best and nudgeOut and nudgeOut>0 then
+            local dir=best-center; dir=Vector3.new(dir.X,0,dir.Z)
+            if dir.Magnitude>0.1 then
+                local cand=best+dir.Unit*nudgeOut
+                local ns,fc=nsfc(parts,cand)
+                if ns<=20 and fc>=51 and (not ps or not inside(cand.X,cand.Z,ps,MARGIN)) then best=cand end
             end
         end
         return best
