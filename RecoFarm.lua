@@ -59,7 +59,7 @@ if type(env[ID])=="function" then pcall(env[ID]) end
 local alive=true
 local connections={}
 local function connect(signal,fn) local c=signal:Connect(fn); table.insert(connections,c); return c end
-local config={speed=32,flySpeed=55,height=22,altitude=250,firerate=100,targetmode="Smart",stopWave=0,flyKey="F",quickKey="T",world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
+local config={speed=32,flySpeed=55,height=22,altitude=250,firerate=100,targetmode="Smart",stopWave=0,flyKey="F",quickKey="T",world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",worldMax=8,worldOpts={"Welt1","Welt2","Welt3","Welt4","Welt5","Welt6","Welt7","Welt8"},lobbyPoint=nil}
 local enabled={}
 local uiReady=false
 local pendingWorld,pendingLevel=nil,nil
@@ -68,6 +68,34 @@ local pendingWorld,pendingLevel=nil,nil
 local function worldLabel(id)
     local n=tostring(id or ""):match("^Welt(%d+)$")
     return n and ("World "..n) or tostring(id)
+end
+-- Auto-detected worlds. config.worldMax = highest world seen (starts at the current max, 8);
+-- config.worldOpts = the LIVE table the "Starting world" dropdown reads each time it opens, so
+-- appending to it in place makes a new world selectable at once. Both live on config so they
+-- persist across sessions and cost no extra local (we're at Lua's 200-per-function limit). When
+-- a World 9 (etc.) ships, the menu state / lobby banner / round results reveal it and these grow
+-- on their own - no code update needed.
+local function scanWorlds(t)
+    if type(t)~="table" then return end
+    local function note(n)
+        n=tonumber(n)
+        if not n or n<1 or n%1~=0 or n>50 then return end  -- sanity clamp; ignore junk
+        if n>config.worldMax then
+            for k=config.worldMax+1,n do config.worldOpts[#config.worldOpts+1]="Welt"..k end
+            config.worldMax=n
+        end
+    end
+    note(t.WeltNummer); note(t.Nummer)
+    if type(t.Welt)=="string" then note(t.Welt:match("Welt(%d+)")) end
+    if type(t.Welten)=="table" then
+        for _,e in ipairs(t.Welten) do
+            if type(e)=="table" then
+                local nm=e.Name or e.Welt
+                if type(nm)=="string" then note(nm:match("Welt(%d+)")) end
+                note(e.Nummer); note(e.WeltNummer)
+            end
+        end
+    end
 end
 local configFile="S0ftKillz_ZCD_v2_settings.json"
 local cfgKey=ID.."_cfg"   -- in-memory settings cache (survives re-injects even without file access)
@@ -173,6 +201,7 @@ end
 listen("PlayMenue","Zustand",function(s)
     local previous=menuState
     menuState=type(s)=="table" and s or nil
+    scanWorlds(menuState)
     menuRevision=menuRevision+1
     if not previous or not menuState or previous.Welt~=menuState.Welt or previous.Level~=menuState.Level or previous.Schwierigkeit~=menuState.Schwierigkeit then menuAt=os.clock(); startAttempts=0 end
     if not menuState then waitingAction=nil; lobbyReadyAt=nil; startAttempts=0 end
@@ -1425,7 +1454,7 @@ slider("Autofarm","altitude","Farm altitude (how high)",80,600)
 slider("Autofarm","height","Hover height (no-silent fallback)",10,70)
 -- World settings
 info("Autofarm","—  World settings  —")
-drop("Autofarm","world","Starting world",{"Welt1","Welt2","Welt3","Welt4","Welt5","Welt6","Welt7","Welt8"})
+drop("Autofarm","world","Starting world",config.worldOpts)   -- auto-grows as new worlds are detected
 slider("Autofarm","level","Starting stage",1,10)
 drop("Autofarm","difficulty","Difficulty",{"Normal","Hard","Nightmare"})
 drop("Autofarm","cycle","After winning",{"Same stage","Next stage","Progress through worlds"})
@@ -1481,7 +1510,7 @@ listen("PlayMenue","Hinweis",function(message)
     if waitingAction then waitingAction.retryAfter=os.clock()+5 end
 end)
 listen("Runde","Ende",function(event,data)
-    if event=="Start" and type(data)=="table" and not menuVisible() then endState=data; voted=false; endAt=os.clock(); lastVoteAt=0; waitingAction=nil; lobbyReadyAt=nil; menuState=nil
+    if event=="Start" and type(data)=="table" and not menuVisible() then endState=data; scanWorlds(data); voted=false; endAt=os.clock(); lastVoteAt=0; waitingAction=nil; lobbyReadyAt=nil; menuState=nil
     elseif event=="Schliessen" then endState=nil; voted=false; waitingAction=nil; lobbyReadyAt=nil end
 end)
 local function isGuiVisible(obj)
@@ -1531,8 +1560,9 @@ local function skipAllTick()
     end
 end
 local function roundLocation(d)
+    scanWorlds(d)                               -- learn the world count from what the game reports
     local n=tonumber(d.WeltNummer)
-    local w=n and n>=1 and n<=8 and n%1==0 and ("Welt"..n) or lastSelectedWorld or config.world
+    local w=n and n>=1 and n%1==0 and ("Welt"..n) or lastSelectedWorld or config.world
     local l=tonumber(d.Level) or lastSelectedLevel or config.level
     return w,math.clamp(math.floor(l),1,10)
 end
@@ -1559,9 +1589,9 @@ local function finishRound()
         if d.Gewonnen and progressing and not d.Endless and not d.Tutorial then
             if l<10 then
                 pendingLevel=l+1
-            elseif crossWorld and worldNumber and worldNumber<8 then
+            elseif crossWorld and worldNumber and worldNumber<config.worldMax then
                 pendingWorld,pendingLevel="Welt"..(worldNumber+1),1
-            elseif crossWorld and worldNumber==8 then
+            elseif crossWorld and worldNumber and worldNumber>=config.worldMax then
                 stopAtEnd=true
             end
         end
@@ -1579,7 +1609,7 @@ local function finishRound()
         config.world,config.level=pendingWorld,pendingLevel
         progressLabel:Set("Progress target: "..worldLabel(config.world).." / Stage "..tostring(config.level))
         if stopAtEnd then
-            progressLabel:Set("All 8 worlds completed | returning to lobby")
+            progressLabel:Set("All "..config.worldMax.." worlds completed | returning to lobby")
             setToggle("loop",false)
             setToggle("start",false)
         end
@@ -1684,6 +1714,7 @@ local function readDisplayedMenu()
             table.insert(data.Welten,{Name="Welt"..(number+entry[2]),Frei=true})
         end
     end
+    scanWorlds(data)   -- the "next world" banner arrow reveals a newly released world exists
     return data
 end
 local function lobbyTick()
@@ -2079,35 +2110,38 @@ end
 -- Auto raid replay: once we've been in a raid fight, press Play Again (Nochmal) when the raid
 -- ENDS - whether we won (boss died) or were defeated (we died, boss still up). Keying off the
 -- raid ending (RaidZustand leaves "Kampf"), not the boss dying, is what makes defeat replay too.
--- Nothing else - no teleporting, no other buttons, no farming.
-local raidArmed,raidDeadAt,lastRaidAgain=false,0,0
-local function raidBossAlive()
-    local folder=workspace:FindFirstChild("RaidKampf")
-    if not folder then return false end
-    for _,z in ipairs(folder:GetChildren()) do
-        if z:IsA("Model") and string.find(string.lower(z.Name),"boss",1,true) then
-            local hum=z:FindFirstChildOfClass("Humanoid")
-            if hum and hum.Health>0 then return true end
+-- Nothing else - no teleporting, no other buttons, no farming. Wrapped in a function so its state
+-- locals live in their own scope, not the main chunk (which is at Lua's 200-local limit).
+local raidReplayTick=(function()
+    local raidArmed,raidDeadAt,lastRaidAgain=false,0,0
+    local function raidBossAlive()
+        local folder=workspace:FindFirstChild("RaidKampf")
+        if not folder then return false end
+        for _,z in ipairs(folder:GetChildren()) do
+            if z:IsA("Model") and string.find(string.lower(z.Name),"boss",1,true) then
+                local hum=z:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health>0 then return true end
+            end
+        end
+        return false
+    end
+    return function()
+        if not on("raidfarm") then raidArmed=false; raidDeadAt=0; return end
+        if raidActive() then                        -- a raid is running
+            raidDeadAt=0                            -- fresh retry window for this fight
+            if raidBossAlive() then raidArmed=true end  -- we're actually fighting a boss: arm
+            return
+        end
+        -- Raid is NOT active: it ended (victory OR defeat) or we're in the lobby.
+        if not raidArmed then return end            -- never fought this cycle: do nothing
+        if raidDeadAt==0 then raidDeadAt=os.clock() end
+        if os.clock()-raidDeadAt>15 then raidArmed=false; raidDeadAt=0; return end -- give up if stuck
+        if os.clock()-lastRaidAgain>=1 then
+            lastRaidAgain=os.clock()
+            pcall(fire,"Raid","Wahl","Nochmal")     -- Play Again (works for win and defeat screens)
         end
     end
-    return false
-end
-local function raidReplayTick()
-    if not on("raidfarm") then raidArmed=false; raidDeadAt=0; return end
-    if raidActive() then                        -- a raid is running
-        raidDeadAt=0                            -- fresh retry window for this fight
-        if raidBossAlive() then raidArmed=true end  -- we're actually fighting a boss: arm
-        return
-    end
-    -- Raid is NOT active: it ended (victory OR defeat) or we're in the lobby.
-    if not raidArmed then return end            -- never fought this cycle: do nothing
-    if raidDeadAt==0 then raidDeadAt=os.clock() end
-    if os.clock()-raidDeadAt>15 then raidArmed=false; raidDeadAt=0; return end -- give up if stuck
-    if os.clock()-lastRaidAgain>=1 then
-        lastRaidAgain=os.clock()
-        pcall(fire,"Raid","Wahl","Nochmal")     -- Play Again (works for win and defeat screens)
-    end
-end
+end)()
 task.spawn(function()
     while alive do
         pcall(stateTick)
