@@ -1043,14 +1043,19 @@ local function build()
     -- A spot ~14 studs off the near edge of the boss, on the side facing you, level with its
     -- centre: nearest part lands well under 20 and (for a boss wider than ~36 studs) the far
     -- side is past 50, so both windows open.
-    -- Park goal = the nearest position that actually passes BOTH buff checks (computed by
-    -- bothProcSpot below), cached briefly so we don't re-search every frame.
-    local parkCache,parkNext=nil,0
+    -- Park goal = a spot just outside the boss on the bearing you're already standing (the simple,
+    -- stable version - the metric-search one jumped around). Distance = boss radius + margin; the
+    -- +18 is the old +14 plus the "2-5 studs further" you asked for.
     local function raidParkGoal(myPos)
-        if parkCache and os.clock()<parkNext then return parkCache end
-        parkNext=os.clock()+0.2
-        parkCache=bothProcSpot(myPos,nil,4)   -- sit ~4 studs further out than the inner edge
-        return parkCache
+        local boss=nearestBoss(myPos); if not boss then return nil end
+        local rp=boss:FindFirstChild("HumanoidRootPart") or boss.PrimaryPart or boss:FindFirstChildWhichIsA("BasePart",true)
+        if not rp then return nil end
+        local center=rp.Position
+        local ok,size=pcall(function() return boss:GetExtentsSize() end)
+        local radius=(ok and size) and math.max(size.X,size.Z)/2 or 20
+        local dir=myPos-center; dir=Vector3.new(dir.X,0,dir.Z)
+        dir=dir.Magnitude>1 and dir.Unit or Vector3.new(0,0,1)
+        return center+dir*(radius+18)+Vector3.new(0,2,0)
     end
     -- Auto-dodge: boss attack telegraphs are models named "Zone*" under workspace.RaidEffekte.
     -- They can be round discs OR long thin star beams, so we work from each telegraph PART's
