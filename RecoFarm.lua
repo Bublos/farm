@@ -59,7 +59,7 @@ if type(env[ID])=="function" then pcall(env[ID]) end
 local alive=true
 local connections={}
 local function connect(signal,fn) local c=signal:Connect(fn); table.insert(connections,c); return c end
-local config={speed=32,flySpeed=55,height=22,altitude=250,firerate=100,targetmode="Smart",stopWave=0,flyKey="F",quickKey="T",nrPixels=3,nrTiming=15,world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
+local config={speed=32,flySpeed=55,height=22,altitude=250,firerate=100,targetmode="Smart",stopWave=0,flyKey="F",quickKey="T",world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
 local enabled={}
 local uiReady=false
 local pendingWorld,pendingLevel=nil,nil
@@ -496,10 +496,9 @@ local tabAutofarm=Window:CreateTab("Autofarm")
 local tabRaid=Window:CreateTab("Autoraid")
 local tabAim=Window:CreateTab("Aim")
 local tabMove=Window:CreateTab("Movement")
-local tabReco=Window:CreateTab("No recoil")
 local tabs=setmetatable({
     ["Autofarm"]=tabAutofarm, ["Combat"]=tabAutofarm, ["Lobby Loop"]=tabAutofarm, ["Rounds"]=tabAutofarm,
-    ["Autoraid"]=tabRaid, ["Aim"]=tabAim, ["Movement"]=tabMove, ["No recoil"]=tabReco,
+    ["Autoraid"]=tabRaid, ["Aim"]=tabAim, ["Movement"]=tabMove,
 },{__index=function() return tabAutofarm end})
 local controls={}
 local function toggle(page,key,name,desc)
@@ -771,14 +770,15 @@ end
 -- the normal Zombies folder and the raid RaidKampf folder.
 local smartTarget,mapMid,pickTarget
 do
-local function isBossModel(z)
-    local zt=z:GetAttribute("ZombieType")        -- e.g. Heilsaeule has ZombieType="Boss"
-    if zt~=nil and tostring(zt):lower()=="boss" then return true end
-    if string.find(string.lower(z.Name),"boss",1,true) then return true end
-    return z:GetAttribute("Boss")==true
+local function isCrystal(z)
+    -- The healing pillar the boss summons (e.g. "Heilsaeule") carries ZombieType="Boss". It is
+    -- NOT the boss and shooting it is wasted, so it is excluded from all targeting. This is the
+    -- only thing tagged ZombieType=Boss, so the tag is a reliable crystal marker across worlds.
+    local zt=z:GetAttribute("ZombieType")
+    return zt~=nil and tostring(zt):lower()=="boss"
 end
-local function targetable(z)                     -- skip invulnerable enemies (Unverwundbar)
-    return z:GetAttribute("Unverwundbar")~=true
+local function targetable(z)                     -- skip invulnerable enemies and healing crystals
+    return z:GetAttribute("Unverwundbar")~=true and not isCrystal(z)
 end
 -- The base you defend is a Part named "Kern" under a "Marker" folder (<world>/Marker/Kern).
 -- Several worlds can be loaded at once, so we pick the Kern NEAREST the live enemies (ref) —
@@ -800,13 +800,13 @@ local function heartPos(ref)
     if best then kernCache=best end
     return kernCache and kernCache.Position
 end
-local function nearestModel(root,wantBoss,refPos)
+local function nearestModel(root,refPos)
     refPos=refPos or root.Position
     local best,bestd=nil,math.huge
     for _,src in ipairs({"RaidKampf","Zombies"}) do
         local f=workspace:FindFirstChild(src)
         if f then for _,z in ipairs(f:GetChildren()) do
-            if z:IsA("Model") and (isBossModel(z)==wantBoss) and targetable(z) then
+            if z:IsA("Model") and targetable(z) then
                 local hum=z:FindFirstChildOfClass("Humanoid")
                 local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
                 if (not hum or hum.Health>0) and p and p:IsA("BasePart") and valid(p) then
@@ -818,14 +818,40 @@ local function nearestModel(root,wantBoss,refPos)
     end
     return best and aimPartLoose(best)
 end
+-- Boss = the toughest thing on the field: by far the highest-MaxHealth living enemy. Detected
+-- by HP (not name, which is world-specific, and not ZombieType, which marks the crystal). We
+-- only call something a boss when its MaxHealth is clearly above the pack (>= BOSS_MULT x the
+-- median), so an ordinary wave with no boss never falsely flags one.
+local BOSS_MULT=4
+local function findBoss()
+    local top,topMax,hums=nil,0,{}
+    for _,src in ipairs({"RaidKampf","Zombies"}) do
+        local f=workspace:FindFirstChild(src)
+        if f then for _,z in ipairs(f:GetChildren()) do
+            if z:IsA("Model") and targetable(z) then
+                local h=z:FindFirstChildOfClass("Humanoid")
+                local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
+                if h and h.Health>0 and h.MaxHealth>0 and p and p:IsA("BasePart") and valid(p) then
+                    hums[#hums+1]=h.MaxHealth
+                    if h.MaxHealth>topMax then top,topMax=z,h.MaxHealth end
+                end
+            end
+        end end
+    end
+    if not top or #hums<2 then return nil end
+    table.sort(hums)
+    local med=hums[math.ceil(#hums/2)]
+    if med and med>0 and topMax>=med*BOSS_MULT then return top end
+    return nil
+end
 -- Boss first (whoever is nearest you); once no boss is alive, the mobs CLOSEST TO THE HEART
 -- (the Kern) are shot first — the ones about to leak. Falls back to nearest-to-you only if
 -- the Kern can't be found.
 function smartTarget(root)
     if not root then return nil end
-    local boss=nearestModel(root,true)
-    if boss then return boss end
-    return nearestModel(root,false,heartPos(mapCenter(root)))
+    local boss=findBoss()
+    if boss then return aimPartLoose(boss) end
+    return nearestModel(root,heartPos(mapCenter(root)))
 end
 -- Middle of the map, derived ONLY from live positions so it can never land off-map:
 -- the midpoint between where the enemies currently are and the base (Kern) nearest them.
@@ -1033,31 +1059,6 @@ Run:BindToRenderStep(renderName,Enum.RenderPriority.Last.Value-1,function(dt)
         cam.CFrame=CFrame.lookAt(cam.CFrame.Position,chosen.Position)
     end
 end)
--- No recoil (manual): same idea as the external Reco tool — while the fire button is
--- held, pull the view down a few pixels on a timer so the recoil kick is cancelled.
--- Primary path uses the executor's relative mouse move (mousemoverel, like Reco's
--- SendInput). If the executor has no such function, it falls back to tilting the
--- camera down directly so it still works. Does NOT auto-shoot.
-local mouseMove=(type(mousemoverel)=="function" and mousemoverel)
-    or (syn and syn.mousemoverel) or (Input and Input.mousemoverel) or nil
-task.spawn(function()
-    while alive do
-        if on("norecoil") and not menuVisible()
-           and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
-           and not UIS:GetFocusedTextBox() then
-            local px=math.max(1,math.floor(tonumber(config.nrPixels) or 3))
-            if type(mouseMove)=="function" then
-                pcall(mouseMove,0,px)
-            else
-                local cam=workspace.CurrentCamera
-                if cam then pcall(function() cam.CFrame=cam.CFrame*CFrame.Angles(-px*0.0016,0,0) end) end
-            end
-            task.wait(math.max(1,tonumber(config.nrTiming) or 15)/1000)
-        else
-            task.wait(0.03)
-        end
-    end
-end)
 local originalShoot=nil
 local originalRecoil=nil
 local controller=nil
@@ -1071,12 +1072,12 @@ pcall(function()
             return originalRecoil(self,...)
         end
     end
+    -- Silent aim (proven path): redirect the camera to the target for the one frame the shot
+    -- is computed, fire, then restore it. Invisible on screen. Covers plain silent, the raid
+    -- boss and the high perch. tpshot (below) can additionally relocate the shot origin.
     originalShoot=controller.shoot
     controller.shoot=function(self,...)
         local cam=workspace.CurrentCamera
-        -- Redirect to the target, fire, restore the camera. Covers plain silent aim,
-        -- the raid boss, and the high perch. Silent-shot paths skip the line-of-sight
-        -- precheck (the boss rig / long perch range fail it) and trust the server.
         if alive and inGame() and (on("silent") or silentShot()) then
             local t=valid(chosen) and chosen or pickTarget(rootPart()) or (on("raidaim") and raidBossTarget()) or target(true)
             if cam and t and (silentShot() or visible(t)) then
@@ -1210,10 +1211,6 @@ toggle("Movement","fly","Fly mode + no clip","WASD / joystick to move, Space up,
 slider("Movement","flySpeed","Fly speed",15,120)
 controls.flyKey=tabMove:AddKeybind({Name="Fly toggle key",Default=config.flyKey or "F",Callback=function(k) config.flyKey=k; save() end})
 config.flyKey=controls.flyKey:Get()
--- ===== No recoil folder =====
-toggle("No recoil","norecoil","No recoil (manual shooting)")
-slider("No recoil","nrPixels","No-recoil strength (px down)",1,30)
-slider("No recoil","nrTiming","No-recoil step timing (ms)",1,60)
 local statWave,statGate,statEnemies,statGold,statBoss,statRaid,statPower
 local function stub() return {Set=function() end} end
 statWave,statGate,statEnemies,statGold,statBoss,statRaid,statPower=stub(),stub(),stub(),stub(),stub(),stub(),stub()
@@ -1735,29 +1732,10 @@ local function gongTick()
         end
     end
 end
--- Auto wave: fire a G tap every 0.5s in a battle (own toggle, NOT tied to the loop).
+-- Auto wave: fire the wave gong remote every 0.5s in a battle (own toggle, NOT tied to the
+-- loop). The gong remote (Runde/GongTreffer) is the authoritative call that spawns the next
+-- wave, so no key press is needed and it keeps working while the window is unfocused.
 local lastG=0
-local tapG
-do
-    local VIM=game:GetService("VirtualInputManager")
-    -- Real OS-level key functions (same mechanism the external Reco tool uses via SendInput).
-    -- Virtual-key code for G is 0x47.
-    local keyDown=keypress or (syn and syn.keypress) or (Input and Input.keypress)
-    local keyUp=keyrelease or (syn and syn.keyrelease) or (Input and Input.keyrelease)
-    function tapG()
-        task.spawn(function()
-            if type(keyDown)=="function" and type(keyUp)=="function" then
-                pcall(keyDown,0x47); task.wait(0.03); pcall(keyUp,0x47)      -- real key, like Reco
-            else
-                pcall(function()                                            -- engine-level fallback
-                    VIM:SendKeyEvent(true,Enum.KeyCode.G,false,game)
-                    task.wait(0.03)
-                    VIM:SendKeyEvent(false,Enum.KeyCode.G,false,game)
-                end)
-            end
-        end)
-    end
-end
 local function gTick()
     if not on("autowave") or menuVisible() then return end
     if pastStopNoSpawn() then return end   -- stop calling new waves at the chosen wave
@@ -1769,8 +1747,6 @@ local function gTick()
         local g=nearestGong()
         if g then pcall(function() fire("Runde","GongTreffer",g,"Taste") end) end
     end
-    -- Also tap G (focused case / anything the key does beyond the gong), Reco-style.
-    tapG()
 end
 -- No clip is merged into Fly: while Fly mode is on, the character's collision is dropped
 -- so you pass through walls; it is restored the moment Fly turns off.
