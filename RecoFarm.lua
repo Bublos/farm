@@ -1010,26 +1010,31 @@ do
         end
         return best
     end
-    -- Closest point ON a part's surface (OBB clamp) to a world point.
+    -- Closest / farthest point ON a part's surface (OBB clamp) to a world point.
     local function closestOnPart(part,point)
         local lp=part.CFrame:PointToObjectSpace(point); local h=part.Size/2
         return part.CFrame:PointToWorldSpace(Vector3.new(
             math.clamp(lp.X,-h.X,h.X),math.clamp(lp.Y,-h.Y,h.Y),math.clamp(lp.Z,-h.Z,h.Z)))
     end
-    -- nearSurf = distance to the boss's nearest SURFACE (what the <20 buff keys off, since a big
-    -- part's centre can be far while its edge is right next to you); nearCen/far = part centres.
+    local function farthestOnPart(part,point)
+        local lp=part.CFrame:PointToObjectSpace(point); local h=part.Size/2
+        return part.CFrame:PointToWorldSpace(Vector3.new(
+            lp.X>=0 and -h.X or h.X, lp.Y>=0 and -h.Y or h.Y, lp.Z>=0 and -h.Z or h.Z))
+    end
+    -- All candidate distances from you to the boss: nearest/farthest SURFACE and nearest/farthest
+    -- part CENTRE. (Boss root/centre distance is computed in the indicator.)
     local function nearFar(boss,myPos)
-        local ns,nc,far=math.huge,math.huge,0
+        local ns,nc,fs,fc=math.huge,math.huge,0,0
         for _,p in ipairs(boss:GetDescendants()) do
             if p:IsA("BasePart") then
-                local ds=(closestOnPart(p,myPos)-myPos).Magnitude
-                if ds<ns then ns=ds end
+                local ds=(closestOnPart(p,myPos)-myPos).Magnitude; if ds<ns then ns=ds end
+                local df=(farthestOnPart(p,myPos)-myPos).Magnitude; if df>fs then fs=df end
                 local dc=(p.Position-myPos).Magnitude
                 if dc<nc then nc=dc end
-                if dc>far then far=dc end
+                if dc>fc then fc=dc end
             end
         end
-        return ns,nc,far
+        return ns,nc,fs,fc
     end
     -- A spot ~14 studs off the near edge of the boss, on the side facing you, level with its
     -- centre: nearest part lands well under 20 and (for a boss wider than ~36 studs) the far
@@ -1153,9 +1158,9 @@ do
         gui=Instance.new("ScreenGui"); gui.Name=ID.."_Proc"; gui.ResetOnSpawn=false
         gui.IgnoreGuiInset=true; gui.Parent=host
         lbl=Instance.new("TextLabel"); lbl.Parent=gui
-        lbl.Size=UDim2.new(0,320,0,96); lbl.Position=UDim2.new(0,20,0,180)
+        lbl.Size=UDim2.new(0,330,0,132); lbl.Position=UDim2.new(0,20,0,170)
         lbl.BackgroundColor3=Color3.new(0,0,0); lbl.BackgroundTransparency=0.4
-        lbl.TextColor3=Color3.new(1,1,1); lbl.Font=Enum.Font.Code; lbl.TextSize=15
+        lbl.TextColor3=Color3.new(1,1,1); lbl.Font=Enum.Font.Code; lbl.TextSize=14
         lbl.TextXAlignment=Enum.TextXAlignment.Left; lbl.TextYAlignment=Enum.TextYAlignment.Top
     end
     function updateProcIndicator()
@@ -1166,11 +1171,13 @@ do
         if not root then lbl.Text="PROC SPOT: no character"; return end
         local boss=nearestBoss(root.Position)
         if not boss then lbl.Text="PROC SPOT: no raid boss"; lbl.TextColor3=Color3.new(1,1,1); return end
-        local ns,nc,far=nearFar(boss,root.Position)
-        local both=ns<=20 and far>=50
-        lbl.Text=string.format("PROC SPOT - %s\nnear surf %.1f  cen %.1f  (<20 %s)\nfar %.1f  (>50 %s)\n%s",
-            boss.Name,ns,nc,ns<=20 and "Y" or "n",far,far>=50 and "Y" or "n",
-            both and ">> BOTH BUFFS UP <<" or "move to adjust")
+        local ns,nc,fs,fc=nearFar(boss,root.Position)
+        local rp=boss:FindFirstChild("HumanoidRootPart") or boss.PrimaryPart or boss:FindFirstChildWhichIsA("BasePart",true)
+        local rc=rp and (rp.Position-root.Position).Magnitude or -1
+        local both=ns<=20 and fc>=50
+        lbl.Text=string.format("PROC - %s\nnear  surf %.0f  cen %.0f\nfar   surf %.0f  cen %.0f\ncenter(root) %.0f\n%s",
+            boss.Name,ns,nc,fs,fc,rc,
+            both and ">> BOTH (surf<20 & cen>50) <<" or "read these at a proccing spot")
         lbl.TextColor3=both and Color3.fromRGB(80,255,120) or Color3.fromRGB(255,220,120)
     end
 end
