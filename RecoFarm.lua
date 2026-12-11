@@ -1492,6 +1492,8 @@ toggle("Movement","fly","Fly mode + no clip","WASD / joystick to move, Space up,
 slider("Movement","flySpeed","Fly speed",15,120)
 controls.flyKey=tabMove:AddKeybind({Name="Fly toggle key",Default=config.flyKey or "F",Callback=function(k) config.flyKey=k; save() end})
 config.flyKey=controls.flyKey:Get()
+info("Movement","—  Visuals  —")
+toggle("Movement","hidedrops","Hide item drop cards","Hides the new-item popups (PlayerGui.ItemKarten). You still get the items.")
 local statWave,statGate,statEnemies,statGold,statBoss,statRaid,statPower
 local function stub() return {Set=function() end} end
 statWave,statGate,statEnemies,statGold,statBoss,statRaid,statPower=stub(),stub(),stub(),stub(),stub(),stub(),stub()
@@ -2074,6 +2076,7 @@ local function shutdown()
     if not alive then return end
     alive=false; release(); clearFlight(); restoreSpeed(); restoreNoclip(); Run:UnbindFromRenderStep(renderName)
     pcall(function() local g=((gethui and gethui()) or game:FindService("CoreGui") or pg):FindFirstChild(ID.."_Proc"); if g then g:Destroy() end end)
+    pcall(function() local ik=pg:FindFirstChild("ItemKarten"); if ik and ik:IsA("LayerCollector") then ik.Enabled=true end end)  -- restore drop cards
     if controller and originalShoot then pcall(function() controller.shoot=originalShoot end) end
     if controller and originalRecoil then pcall(function() controller.recoil=originalRecoil end) end
     for _,c in ipairs(connections) do pcall(c.Disconnect,c) end
@@ -2153,3 +2156,27 @@ task.spawn(function()
     end
 end)
 task.spawn(function() while alive do pcall(updateStats); task.wait(1) end end)
+-- Hide new-item drop cards (PlayerGui.ItemKarten). The items are still received server-side; only
+-- the on-screen popup is suppressed. ItemKarten is a ScreenGui, so toggling its Enabled hides the
+-- whole card layer cleanly (and keeps hiding cards spawned while the toggle is on); if it is ever
+-- a plain folder we destroy the card frames instead. No main-chunk locals (stays under the limit).
+task.spawn(function()
+    while alive do
+        local ik=pg:FindFirstChild("ItemKarten")
+        if ik then
+            if ik:IsA("LayerCollector") then
+                local want=not on("hidedrops")
+                if ik.Enabled~=want then ik.Enabled=want end
+            else
+                if not ik:GetAttribute(ID.."_dh") then
+                    ik:SetAttribute(ID.."_dh",true)
+                    connect(ik.ChildAdded,function(c)
+                        if on("hidedrops") and c:IsA("GuiObject") then task.defer(function() if c.Parent then c:Destroy() end end) end
+                    end)
+                end
+                if on("hidedrops") then for _,c in ipairs(ik:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end end
+            end
+        end
+        task.wait(.25)
+    end
+end)
