@@ -1010,13 +1010,26 @@ do
         end
         return best
     end
+    -- Closest point ON a part's surface (OBB clamp) to a world point.
+    local function closestOnPart(part,point)
+        local lp=part.CFrame:PointToObjectSpace(point); local h=part.Size/2
+        return part.CFrame:PointToWorldSpace(Vector3.new(
+            math.clamp(lp.X,-h.X,h.X),math.clamp(lp.Y,-h.Y,h.Y),math.clamp(lp.Z,-h.Z,h.Z)))
+    end
+    -- nearSurf = distance to the boss's nearest SURFACE (what the <20 buff keys off, since a big
+    -- part's centre can be far while its edge is right next to you); nearCen/far = part centres.
     local function nearFar(boss,myPos)
-        local near,far=math.huge,0
+        local ns,nc,far=math.huge,math.huge,0
         for _,p in ipairs(boss:GetDescendants()) do
-            if p:IsA("BasePart") then local d=(p.Position-myPos).Magnitude
-                if d<near then near=d end; if d>far then far=d end end
+            if p:IsA("BasePart") then
+                local ds=(closestOnPart(p,myPos)-myPos).Magnitude
+                if ds<ns then ns=ds end
+                local dc=(p.Position-myPos).Magnitude
+                if dc<nc then nc=dc end
+                if dc>far then far=dc end
+            end
         end
-        return near,far
+        return ns,nc,far
     end
     -- A spot ~14 studs off the near edge of the boss, on the side facing you, level with its
     -- centre: nearest part lands well under 20 and (for a boss wider than ~36 studs) the far
@@ -1091,11 +1104,33 @@ do
         local hit=workspace:Raycast(Vector3.new(x,fromY+80,z),Vector3.new(0,-600,0),rp)
         return hit and hit.Position.Y
     end
-    -- If a telegraph currently covers us, return a safe spot to TP to; else nil.
+    -- If a telegraph currently covers us, return a safe spot to TP to; else nil. Prefer the
+    -- nearest safe point ON the boss's proc ring (same band auto-park uses) so the damage buff is
+    -- kept; only if that whole ring is covered do we escape to the nearest safe spot anywhere.
     function dodgeNow(myPos)
         local zs=zones()
         if #zs==0 or not inside(myPos.X,myPos.Z,zs,0) then return nil end
-        local sx,sz=nearestSafe(myPos.X,myPos.Z,zs)
+        local sx,sz
+        local boss=nearestBoss(myPos)
+        if boss then
+            local rp=boss:FindFirstChild("HumanoidRootPart") or boss.PrimaryPart or boss:FindFirstChildWhichIsA("BasePart",true)
+            if rp then
+                local center=rp.Position
+                local ok,size=pcall(function() return boss:GetExtentsSize() end)
+                local ring=((ok and size) and math.max(size.X,size.Z)/2 or 20)+14
+                local bestD=math.huge
+                for i=0,35 do
+                    local a=(i/36)*2*math.pi
+                    local cx,cz=center.X+math.cos(a)*ring,center.Z+math.sin(a)*ring
+                    if not inside(cx,cz,zs,MARGIN) then
+                        local dx,dz=cx-myPos.X,cz-myPos.Z
+                        local d=dx*dx+dz*dz
+                        if d<bestD then bestD=d; sx,sz=cx,cz end
+                    end
+                end
+            end
+        end
+        if not sx then sx,sz=nearestSafe(myPos.X,myPos.Z,zs) end   -- ring fully covered -> escape
         local y=myPos.Y
         local gy=groundY(sx,sz,myPos.Y)
         if gy and y<gy+3 then y=gy+4 end   -- only lift when we'd clip/sink; keep height if flying
@@ -1128,10 +1163,10 @@ do
         if not root then lbl.Text="PROC SPOT: no character"; return end
         local boss=nearestBoss(root.Position)
         if not boss then lbl.Text="PROC SPOT: no raid boss"; lbl.TextColor3=Color3.new(1,1,1); return end
-        local near,far=nearFar(boss,root.Position)
-        local both=near<=20 and far>=50
-        lbl.Text=string.format("PROC SPOT - %s\nnearest %5.1f  (<20 %s)\nfarthest %5.1f  (>50 %s)\n%s",
-            boss.Name,near,near<=20 and "Y" or "n",far,far>=50 and "Y" or "n",
+        local ns,nc,far=nearFar(boss,root.Position)
+        local both=ns<=20 and far>=50
+        lbl.Text=string.format("PROC SPOT - %s\nnear surf %.1f  cen %.1f  (<20 %s)\nfar %.1f  (>50 %s)\n%s",
+            boss.Name,ns,nc,ns<=20 and "Y" or "n",far,far>=50 and "Y" or "n",
             both and ">> BOTH BUFFS UP <<" or "move to adjust")
         lbl.TextColor3=both and Color3.fromRGB(80,255,120) or Color3.fromRGB(255,220,120)
     end
