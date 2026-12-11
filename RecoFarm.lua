@@ -1046,7 +1046,8 @@ do
     function updateProcIndicator()
         if not on("procind") then if gui then gui:Destroy(); gui=nil; lbl=nil end return end
         ensureGui()
-        local root=rootPart()
+        local ch=me.Character
+        local root=ch and (ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart)
         if not root then lbl.Text="PROC SPOT: no character"; return end
         local boss=nearestBoss(root.Position)
         if not boss then lbl.Text="PROC SPOT: no raid boss"; lbl.TextColor3=Color3.new(1,1,1); return end
