@@ -1092,32 +1092,6 @@ pcall(function()
     end
     silentAvailable=true
 end)
--- Teleport shots (optional, ON TOP of silent aim): rewrite the outgoing Shoot packet's origin
--- (arg3) to ~4 studs in front of the target so the ray hits instantly, ignores range spread
--- and shoots through walls. Pure passthrough when tpshot is off, so silent aim above is the
--- only mechanism then. The server MAY reject a relocated origin -- turn tpshot off if shots
--- stop registering.
-pcall(function()
-    local Shoot=RS:WaitForChild("Blaster",5):WaitForChild("Remotes",5):WaitForChild("Shoot",5)
-    if not (Shoot and hookmetamethod and getnamecallmethod) then return end
-    local old
-    old=hookmetamethod(game,"__namecall",function(self,...)
-        if self==Shoot and getnamecallmethod()=="FireServer"
-           and alive and inGame() and on("tpshot") and (on("silent") or silentShot()) then
-            local t=valid(chosen) and chosen or pickTarget(rootPart()) or (on("raidaim") and raidBossTarget()) or target(true)
-            if t then
-                local a1,a2,a3,a4,a5,a6=...
-                if typeof(a3)=="CFrame" then
-                    local tp=t.Position
-                    local dir=tp-a3.Position
-                    dir=(dir.Magnitude>1) and dir.Unit or a3.LookVector
-                    return old(self,a1,a2,CFrame.lookAt(tp-dir*4,tp),a4,a5,a6)
-                end
-            end
-        end
-        return old(self,...)
-    end)
-end)
 -- No spread: getRayDirections(aimCF, rayCount, SPREAD, seed) scatters each pellet by
 -- Random*SPREAD. Forcing SPREAD(p3)=0 makes every ray follow the aim exactly -> pinpoint,
 -- for both normal and silent shots. The game still fires its own Shoot remote, so no
@@ -1229,7 +1203,6 @@ drop("Aim","targetmode","Target mode",{"Smart","Close","Mouse"})
 toggle("Aim","aim","Visible aim lock")
 toggle("Aim","silent","Silent aim (normal shot redirect)")
 toggle("Aim","nospread","No spread (Accuracy 100, no recoil)")
-toggle("Aim","tpshot","Teleport shots to target (through walls/range)")
 slider("Aim","firerate","Fire rate boost %",100,135)
 info("Aim",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
 -- ===== Movement folder =====
