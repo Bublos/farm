@@ -1387,8 +1387,9 @@ pcall(function()
         end)
     end
 end)
--- Fire-rate boost: raise the equipped blaster's "rateOfFire" attribute. The server only
--- honours up to ~135% (anything above is client-visual), so the slider is capped there.
+-- Fire-rate boost: raise the equipped blaster's "rateOfFire" attribute. The server was thought
+-- to honour only ~135% (anything above being client-visual); slider now goes to 200% so the real
+-- cap can be tested - watch where actual damage stops climbing.
 do
     local plr=game:GetService("Players").LocalPlayer
     local base=setmetatable({},{__mode="k"})   -- base[tool][attr] = original value
@@ -1417,7 +1418,7 @@ do
                 -- Fire rate: scale Rolled_RateOfFire up to the 135% the server will honour.
                 local rof=remember(t,"Rolled_RateOfFire")
                 if type(rof)=="number" and rof>0 then
-                    local factor=math.clamp((tonumber(config.firerate) or 100)/100,1,1.35)
+                    local factor=math.clamp((tonumber(config.firerate) or 100)/100,1,2.0)
                     setAttr(t,"Rolled_RateOfFire", (factor<=1.0001) and rof or rof*factor)
                 end
                 -- No spread / full accuracy: zero the scatter (Accuracy stat -> 100) and the
@@ -1485,7 +1486,7 @@ drop("Aim","targetmode","Target mode",{"Smart","Close","Mouse"})
 toggle("Aim","aim","Visible aim lock")
 toggle("Aim","silent","Silent aim (normal shot redirect)")
 toggle("Aim","nospread","No spread (Accuracy 100, no recoil)")
-slider("Aim","firerate","Fire rate boost %",100,135)
+slider("Aim","firerate","Fire rate boost %",100,200)
 info("Aim",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
 -- ===== Movement folder =====
 toggle("Movement","fly","Fly mode + no clip","WASD / joystick to move, Space up, Shift down. Flies through walls.")
