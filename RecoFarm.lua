@@ -1079,12 +1079,27 @@ do
         end
         return px,pz
     end
+    -- Ground height at (x,z): cast down past the dynamic stuff so we never land inside terrain.
+    local function groundY(x,z,fromY)
+        local rp=RaycastParams.new()
+        rp.FilterType=Enum.RaycastFilterType.Exclude; rp.IgnoreWater=true
+        local excl={me.Character}
+        for _,n in ipairs({"RaidEffekte","Zombies","RaidKampf","GeschosseLokal","Schusseffekte"}) do
+            local ff=workspace:FindFirstChild(n); if ff then excl[#excl+1]=ff end
+        end
+        rp.FilterDescendantsInstances=excl
+        local hit=workspace:Raycast(Vector3.new(x,fromY+80,z),Vector3.new(0,-600,0),rp)
+        return hit and hit.Position.Y
+    end
     -- If a telegraph currently covers us, return a safe spot to TP to; else nil.
     function dodgeNow(myPos)
         local zs=zones()
         if #zs==0 or not inside(myPos.X,myPos.Z,zs,0) then return nil end
         local sx,sz=nearestSafe(myPos.X,myPos.Z,zs)
-        return Vector3.new(sx,myPos.Y,sz)
+        local y=myPos.Y
+        local gy=groundY(sx,sz,myPos.Y)
+        if gy and y<gy+3 then y=gy+4 end   -- only lift when we'd clip/sink; keep height if flying
+        return Vector3.new(sx,y,sz)
     end
     -- Nudge a desired goal out of any telegraph (keeps auto-park from parking in the fire).
     function safeGoal(pos)
