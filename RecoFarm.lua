@@ -993,6 +993,10 @@ end
 -- 50. The indicator shows this live; auto-park flies you to and holds the nearest such spot.
 local raidParkGoal,updateProcIndicator,dodgeNow,safeGoal
 do
+-- Wrapped in build() so the many helper locals live in their own function scope, not the main
+-- chunk (which is near Lua's 200-local-per-function limit).
+local function build()
+    local bothProcSpot
     local function nearestBoss(myPos)
         local f=workspace:FindFirstChild("RaidKampf"); if not f then return nil end
         local best,bd=nil,math.huge
@@ -1039,17 +1043,14 @@ do
     -- A spot ~14 studs off the near edge of the boss, on the side facing you, level with its
     -- centre: nearest part lands well under 20 and (for a boss wider than ~36 studs) the far
     -- side is past 50, so both windows open.
-    function raidParkGoal(myPos)
-        local boss=nearestBoss(myPos); if not boss then return nil end
-        local rp=boss:FindFirstChild("HumanoidRootPart") or boss.PrimaryPart or boss:FindFirstChildWhichIsA("BasePart",true)
-        if not rp then return nil end
-        local center=rp.Position
-        local ok,size=pcall(function() return boss:GetExtentsSize() end)
-        local radius=(ok and size) and math.max(size.X,size.Z)/2 or 20
-        local D=radius+14
-        local dir=myPos-center; dir=Vector3.new(dir.X,0,dir.Z)
-        dir=dir.Magnitude>1 and dir.Unit or Vector3.new(0,0,1)
-        return center+dir*D+Vector3.new(0,2,0)
+    -- Park goal = the nearest position that actually passes BOTH buff checks (computed by
+    -- bothProcSpot below), cached briefly so we don't re-search every frame.
+    local parkCache,parkNext=nil,0
+    local function raidParkGoal(myPos)
+        if parkCache and os.clock()<parkNext then return parkCache end
+        parkNext=os.clock()+0.2
+        parkCache=bothProcSpot(myPos,nil)
+        return parkCache
     end
     -- Auto-dodge: boss attack telegraphs are models named "Zone*" under workspace.RaidEffekte.
     -- They can be round discs OR long thin star beams, so we work from each telegraph PART's
@@ -1115,37 +1116,57 @@ do
     -- If a telegraph currently covers us, return a safe spot to TP to; else nil. Prefer the
     -- nearest safe point ON the boss's proc ring (same band auto-park uses) so the damage buff is
     -- kept; only if that whole ring is covered do we escape to the nearest safe spot anywhere.
-    function dodgeNow(myPos)
-        local ps=dangerParts()
-        if #ps==0 or not inside(myPos.X,myPos.Z,ps,0) then return nil end
-        local sx,sz
-        local boss=nearestBoss(myPos)
-        if boss then
-            local rp=boss:FindFirstChild("HumanoidRootPart") or boss.PrimaryPart or boss:FindFirstChildWhichIsA("BasePart",true)
-            if rp then
-                local center=rp.Position
-                local ok,size=pcall(function() return boss:GetExtentsSize() end)
-                local ring=((ok and size) and math.max(size.X,size.Z)/2 or 20)+14
-                local bestD=math.huge
-                for i=0,35 do
-                    local a=(i/36)*2*math.pi
-                    local cx,cz=center.X+math.cos(a)*ring,center.Z+math.sin(a)*ring
-                    if not inside(cx,cz,ps,MARGIN) then
-                        local dx,dz=cx-myPos.X,cz-myPos.Z
-                        local d=dx*dx+dz*dz
-                        if d<bestD then bestD=d; sx,sz=cx,cz end
-                    end
+    -- Nearest surface + farthest part-centre of a prebuilt parts list, from a candidate pos.
+    local function nsfc(parts,pos)
+        local ns,fc=math.huge,0
+        for _,p in ipairs(parts) do
+            local ds=(closestOnPart(p,pos)-pos).Magnitude; if ds<ns then ns=ds end
+            local dc=(p.Position-pos).Magnitude; if dc>fc then fc=dc end
+        end
+        return ns,fc
+    end
+    -- Nearest position to myPos that passes BOTH buff checks (surface<=19 AND farthest centre>=51,
+    -- with a small safety margin inside the live 20/50 thresholds). If ps is given, the spot must
+    -- also be clear of telegraphs. Returns nil if no such spot exists (then we don't move there).
+    function bothProcSpot(myPos,ps)
+        local boss=nearestBoss(myPos); if not boss then return nil end
+        local rp=boss:FindFirstChild("HumanoidRootPart") or boss.PrimaryPart or boss:FindFirstChildWhichIsA("BasePart",true)
+        if not rp then return nil end
+        local center=rp.Position
+        local ok,size=pcall(function() return boss:GetExtentsSize() end)
+        local radius=(ok and size) and math.max(size.X,size.Z)/2 or 20
+        local parts={}
+        for _,p in ipairs(boss:GetDescendants()) do if p:IsA("BasePart") then parts[#parts+1]=p end end
+        local best,bestD=nil,math.huge
+        for _,rad in ipairs({radius+4,radius+7,radius+10,radius+13,radius+16}) do
+            for i=0,23 do
+                local a=(i/24)*2*math.pi
+                local cx,cz=center.X+math.cos(a)*rad,center.Z+math.sin(a)*rad
+                local ns,fc=nsfc(parts,Vector3.new(cx,center.Y+2,cz))
+                if ns<=19 and fc>=51 and (not ps or not inside(cx,cz,ps,MARGIN)) then
+                    local dx,dz=cx-myPos.X,cz-myPos.Z
+                    local d=dx*dx+dz*dz
+                    if d<bestD then bestD=d; best=Vector3.new(cx,center.Y+2,cz) end
                 end
             end
         end
-        if not sx then sx,sz=nearestSafe(myPos.X,myPos.Z,ps) end   -- ring fully covered -> escape
-        local y=myPos.Y
-        local gy=groundY(sx,sz,myPos.Y)
-        if gy and y<gy+3 then y=gy+4 end   -- only lift when we'd clip/sink; keep height if flying
-        return Vector3.new(sx,y,sz)
+        return best
+    end
+    -- If a telegraph covers us, TP to the nearest both-buff spot that is also telegraph-clear;
+    -- only if none exists do we escape to the nearest safe spot (survive, lose the buff briefly).
+    local function dodgeNow(myPos)
+        local ps=dangerParts()
+        if #ps==0 or not inside(myPos.X,myPos.Z,ps,0) then return nil end
+        local spot=bothProcSpot(myPos,ps)
+        local tx,ty,tz
+        if spot then tx,ty,tz=spot.X,spot.Y,spot.Z
+        else local sx,sz=nearestSafe(myPos.X,myPos.Z,ps); tx,ty,tz=sx,myPos.Y,sz end
+        local gy=groundY(tx,tz,ty)
+        if gy and ty<gy+3 then ty=gy+4 end   -- only lift when we'd clip/sink; keep height if flying
+        return Vector3.new(tx,ty,tz)
     end
     -- Nudge a desired goal out of any telegraph (keeps auto-park from parking in the fire).
-    function safeGoal(pos)
+    local function safeGoal(pos)
         local ps=dangerParts()
         if #ps==0 or not inside(pos.X,pos.Z,ps,0) then return pos end
         local sx,sz=nearestSafe(pos.X,pos.Z,ps)
@@ -1158,12 +1179,12 @@ do
         gui=Instance.new("ScreenGui"); gui.Name=ID.."_Proc"; gui.ResetOnSpawn=false
         gui.IgnoreGuiInset=true; gui.Parent=host
         lbl=Instance.new("TextLabel"); lbl.Parent=gui
-        lbl.Size=UDim2.new(0,330,0,132); lbl.Position=UDim2.new(0,20,0,170)
+        lbl.Size=UDim2.new(0,330,0,96); lbl.Position=UDim2.new(0,20,0,180)
         lbl.BackgroundColor3=Color3.new(0,0,0); lbl.BackgroundTransparency=0.4
-        lbl.TextColor3=Color3.new(1,1,1); lbl.Font=Enum.Font.Code; lbl.TextSize=14
+        lbl.TextColor3=Color3.new(1,1,1); lbl.Font=Enum.Font.Code; lbl.TextSize=15
         lbl.TextXAlignment=Enum.TextXAlignment.Left; lbl.TextYAlignment=Enum.TextYAlignment.Top
     end
-    function updateProcIndicator()
+    local function updateProcIndicator()
         if not on("procind") then if gui then gui:Destroy(); gui=nil; lbl=nil end return end
         ensureGui()
         local ch=me.Character
@@ -1171,15 +1192,16 @@ do
         if not root then lbl.Text="PROC SPOT: no character"; return end
         local boss=nearestBoss(root.Position)
         if not boss then lbl.Text="PROC SPOT: no raid boss"; lbl.TextColor3=Color3.new(1,1,1); return end
-        local ns,nc,fs,fc=nearFar(boss,root.Position)
-        local rp=boss:FindFirstChild("HumanoidRootPart") or boss.PrimaryPart or boss:FindFirstChildWhichIsA("BasePart",true)
-        local rc=rp and (rp.Position-root.Position).Magnitude or -1
+        local ns,_,_,fc=nearFar(boss,root.Position)
         local both=ns<=20 and fc>=50
-        lbl.Text=string.format("PROC - %s\nnear  surf %.0f  cen %.0f\nfar   surf %.0f  cen %.0f\ncenter(root) %.0f\n%s",
-            boss.Name,ns,nc,fs,fc,rc,
-            both and ">> BOTH (surf<20 & cen>50) <<" or "read these at a proccing spot")
+        lbl.Text=string.format("PROC SPOT - %s\nnear surf %.0f  (<20 %s)\nfar cen %.0f  (>50 %s)\n%s",
+            boss.Name,ns,ns<=20 and "Y" or "n",fc,fc>=50 and "Y" or "n",
+            both and ">> BOTH BUFFS UP <<" or "move to adjust")
         lbl.TextColor3=both and Color3.fromRGB(80,255,120) or Color3.fromRGB(255,220,120)
     end
+    return raidParkGoal,updateProcIndicator,dodgeNow,safeGoal
+end
+raidParkGoal,updateProcIndicator,dodgeNow,safeGoal=build()
 end
 local function movementTick()
     local root,h=rootPart()
@@ -1406,7 +1428,7 @@ button("Autofarm","Clear saved lobby entrance",function() config.lobbyPoint=nil;
 status=info("Autofarm",continued and "Resuming your selected settings..." or "Idle | choose settings, then enable Full gameplay loop")
 -- ===== Autoraid folder =====
 toggle("Autoraid","raidaim","Raid auto aim + shoot (boss only, silent)")
-toggle("Autoraid","raidfarm","Auto raid replay (Play Again on boss death)")
+toggle("Autoraid","raidfarm","Auto raid replay (Play Again on win or defeat)")
 toggle("Autoraid","procind","Proc-spot indicator (<20 & >50 dmg windows)")
 toggle("Autoraid","procpark","Auto-park at the proc spot (farming raids)")
 toggle("Autoraid","autododge","Auto-dodge boss attacks (red zone telegraphs)")
@@ -2036,8 +2058,10 @@ local function stateTick()
         if type(stage)=="number" then lastSelectedLevel=stage end
     end
 end
--- Auto raid replay: when a raid boss we were fighting dies, press Play Again (Nochmal)
--- once. Nothing else - no teleporting, no other buttons, no farming.
+-- Auto raid replay: once we've been in a raid fight, press Play Again (Nochmal) when the raid
+-- ENDS - whether we won (boss died) or were defeated (we died, boss still up). Keying off the
+-- raid ending (RaidZustand leaves "Kampf"), not the boss dying, is what makes defeat replay too.
+-- Nothing else - no teleporting, no other buttons, no farming.
 local raidArmed,raidDeadAt,lastRaidAgain=false,0,0
 local function raidBossAlive()
     local folder=workspace:FindFirstChild("RaidKampf")
@@ -2052,14 +2076,18 @@ local function raidBossAlive()
 end
 local function raidReplayTick()
     if not on("raidfarm") then raidArmed=false; raidDeadAt=0; return end
-    if raidActive() and raidBossAlive() then raidArmed=true; raidDeadAt=0; return end -- fighting
-    if not raidArmed then return end           -- never fought a boss this cycle: do nothing
-    if raidBossAlive() then return end         -- a boss is up again (new raid): wait
+    if raidActive() then                        -- a raid is running
+        raidDeadAt=0                            -- fresh retry window for this fight
+        if raidBossAlive() then raidArmed=true end  -- we're actually fighting a boss: arm
+        return
+    end
+    -- Raid is NOT active: it ended (victory OR defeat) or we're in the lobby.
+    if not raidArmed then return end            -- never fought this cycle: do nothing
     if raidDeadAt==0 then raidDeadAt=os.clock() end
-    if os.clock()-raidDeadAt>15 then raidArmed=false; return end  -- give up if it won't start
+    if os.clock()-raidDeadAt>15 then raidArmed=false; raidDeadAt=0; return end -- give up if stuck
     if os.clock()-lastRaidAgain>=1 then
         lastRaidAgain=os.clock()
-        pcall(fire,"Raid","Wahl","Nochmal")    -- Play Again
+        pcall(fire,"Raid","Wahl","Nochmal")     -- Play Again (works for win and defeat screens)
     end
 end
 task.spawn(function()
