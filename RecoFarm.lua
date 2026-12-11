@@ -1034,7 +1034,13 @@ do
     -- Auto-dodge: boss attack telegraphs are models named "Zone*" under workspace.RaidEffekte
     -- (red cylinder markers). We read each one's horizontal centre + radius from its bounding
     -- box and keep the player outside them (plus a buffer).
-    local DODGE_BUFFER=9
+    local BUFFER=9        -- clearance added to a telegraph's radius for the danger test
+    local MARGIN=7        -- extra clearance required of a LANDING spot (so we don't hop again)
+    local MIN_RADIUS=22   -- telegraphs grow from tiny to full; treat every one as at least this
+                          -- big so we leave a spot that spawned under us BEFORE it expands
+    -- Remember the largest radius each telegraph has reached (keyed weakly so destroyed zones
+    -- drop out), so a mid-animation bounding-box dip can't make us think it shrank.
+    local grew=setmetatable({},{__mode="k"})
     local function zones()
         local f=workspace:FindFirstChild("RaidEffekte"); local out={}
         if not f then return out end
@@ -1043,28 +1049,30 @@ do
             if type(nm)=="string" and string.sub(nm,1,4)=="Zone" then
                 local ok,cf,size=pcall(function() return z:GetBoundingBox() end)
                 if ok and cf and size then
-                    out[#out+1]={x=cf.Position.X,z=cf.Position.Z,r=math.max(size.X,size.Z)/2}
+                    local cur=math.max(size.X,size.Z)/2
+                    local seen=math.max(grew[z] or 0,cur); grew[z]=seen
+                    out[#out+1]={x=cf.Position.X,z=cf.Position.Z,r=math.max(seen,MIN_RADIUS)}
                 end
             end
         end
         return out
     end
-    local function danger(px,pz,zs)
+    -- Inside the danger ring (radius + BUFFER + extra) of any telegraph?
+    local function inside(px,pz,zs,extra)
         for _,d in ipairs(zs) do
             local dx,dz=px-d.x,pz-d.z
-            local reach=d.r+DODGE_BUFFER
+            local reach=d.r+BUFFER+(extra or 0)
             if dx*dx+dz*dz<reach*reach then return true end
         end
         return false
     end
-    -- Nearest horizontal point to (px,pz) that is clear of every telegraph.
+    -- Nearest horizontal point to (px,pz) that clears every telegraph with MARGIN to spare.
     local function nearestSafe(px,pz,zs)
-        if not danger(px,pz,zs) then return px,pz end
-        for radius=10,160,8 do
-            for i=0,15 do
-                local a=(i/16)*2*math.pi
+        for radius=10,180,7 do
+            for i=0,23 do
+                local a=(i/24)*2*math.pi
                 local cx,cz=px+math.cos(a)*radius,pz+math.sin(a)*radius
-                if not danger(cx,cz,zs) then return cx,cz end
+                if not inside(cx,cz,zs,MARGIN) then return cx,cz end
             end
         end
         return px,pz
@@ -1072,14 +1080,14 @@ do
     -- If a telegraph currently covers us, return a safe spot to TP to; else nil.
     function dodgeNow(myPos)
         local zs=zones()
-        if #zs==0 or not danger(myPos.X,myPos.Z,zs) then return nil end
+        if #zs==0 or not inside(myPos.X,myPos.Z,zs,0) then return nil end
         local sx,sz=nearestSafe(myPos.X,myPos.Z,zs)
         return Vector3.new(sx,myPos.Y,sz)
     end
     -- Nudge a desired goal out of any telegraph (keeps auto-park from parking in the fire).
     function safeGoal(pos)
         local zs=zones()
-        if #zs==0 then return pos end
+        if #zs==0 or not inside(pos.X,pos.Z,zs,0) then return pos end
         local sx,sz=nearestSafe(pos.X,pos.Z,zs)
         return Vector3.new(sx,pos.Y,sz)
     end
@@ -1123,20 +1131,20 @@ local function movementTick()
         if speedHumanoid~=h then restoreSpeed(); speedHumanoid=h; speedOriginal=h.WalkSpeed end
         h.WalkSpeed=config.speed
     elseif speedHumanoid then restoreSpeed() end
-    -- Raid movement: auto-dodge boss telegraphs first, then hold the proc-spot park.
-    if inGame() and raidActive() and not endState then
-        -- 1) Standing in a red telegraph -> TP straight out.
-        if on("autododge") then
-            local safe=dodgeNow(root.Position)
-            if safe then
-                root.CFrame=CFrame.new(safe)
-                root.AssemblyLinearVelocity=Vector3.zero
-                velocity(root,Vector3.zero)
-                root.AssemblyAngularVelocity=Vector3.zero
-                return
-            end
+    -- Auto-dodge: if a red telegraph covers us, TP straight out. Runs whenever in-game (the
+    -- telegraphs only exist in raids anyway), so a flickering RaidZustand can't delay the dodge.
+    if on("autododge") and inGame() and not endState then
+        local safe=dodgeNow(root.Position)
+        if safe then
+            root.CFrame=CFrame.new(safe)
+            root.AssemblyLinearVelocity=Vector3.zero
+            velocity(root,Vector3.zero)
+            root.AssemblyAngularVelocity=Vector3.zero
+            return
         end
-        -- 2) Hold the proc spot (nudged clear of any telegraph when auto-dodge is on).
+    end
+    -- Raid auto-park: hold the proc spot (nudged clear of any telegraph when auto-dodge is on).
+    if inGame() and raidActive() and not endState then
         if on("procpark") then
             local goal=raidParkGoal(root.Position)
             if goal then
