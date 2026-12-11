@@ -1000,7 +1000,9 @@ do
             if z:IsA("Model") and string.find(string.lower(z.Name),"boss",1,true) then
                 local hum=z:FindFirstChildOfClass("Humanoid")
                 local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChildWhichIsA("BasePart",true)
-                if hum and hum.Health>0 and p and valid(p) then
+                -- No valid() here: we want the boss's position for distances/parking even while
+                -- it is in an invulnerable (Unverwundbar) phase.
+                if hum and hum.Health>0 and p and p:IsDescendantOf(workspace) then
                     local d=(p.Position-myPos).Magnitude
                     if d<bd then best,bd=z,d end
                 end
