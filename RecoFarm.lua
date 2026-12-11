@@ -27,6 +27,8 @@ local PUBLIC_URL="https://raw.githubusercontent.com/Bublos/farm/main/RecoFarm.lu
 local BG_IMAGE=""
 local BG_URL="https://raw.githubusercontent.com/Bublos/farm/main/bg.png"
 local BG_W,BG_H=415,737   -- source pixel size of bg.png (used to crop with the face higher)
+local resolveBG
+do
 local function bgDownload(u)
     local out
     pcall(function() out=game:HttpGet(u,true) end)
@@ -35,7 +37,7 @@ local function bgDownload(u)
     if (not out) and type(request)=="function" then pcall(function() out=request({Url=u}).Body end) end
     return out
 end
-local function resolveBG()
+function resolveBG()
     if BG_IMAGE~="" then return BG_IMAGE end
     local gca=(type(getcustomasset)=="function" and getcustomasset)
         or (type(getsynasset)=="function" and getsynasset)
@@ -51,12 +53,13 @@ local function resolveBG()
     if oka and type(asset)=="string" then return asset end
     return nil
 end
+end
 local env=(getgenv and getgenv()) or _G
 if type(env[ID])=="function" then pcall(env[ID]) end
 local alive=true
 local connections={}
 local function connect(signal,fn) local c=signal:Connect(fn); table.insert(connections,c); return c end
-local config={speed=32,flySpeed=55,height=22,altitude=250,firerate=100,flyKey="F",quickKey="T",nrPixels=3,nrTiming=15,world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
+local config={speed=32,flySpeed=55,height=22,altitude=250,firerate=100,targetmode="Smart",stopWave=0,flyKey="F",quickKey="T",nrPixels=3,nrTiming=15,world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
 local enabled={}
 local uiReady=false
 local pendingWorld,pendingLevel=nil,nil
@@ -409,6 +412,29 @@ local function buildUI()
             return ctl
         end
 
+        function T:AddInput(o)
+            local f=row(page,52)
+            local name=Instance.new("TextLabel"); name.BackgroundTransparency=1; name.Position=UDim2.fromOffset(14,0); name.Size=UDim2.new(1,-130,1,0)
+            name.Font=Enum.Font.GothamMedium; name.TextSize=15; name.TextColor3=C.text; name.TextXAlignment=Enum.TextXAlignment.Left; name.Text=o.Name or ""; name.Parent=f
+            local box=Instance.new("TextBox"); box.Size=UDim2.fromOffset(96,30); box.Position=UDim2.new(1,-110,0.5,-15)
+            box.BackgroundColor3=C.track; box.Font=Enum.Font.GothamBold; box.TextSize=15; box.TextColor3=C.accent; box.ClearTextOnFocus=false
+            box.PlaceholderText=o.Placeholder or ""; box.PlaceholderColor3=C.sub; box.Text=(o.Default~=nil and tostring(o.Default)) or ""; box.Parent=f; corner(box,8); stroke(box,C.stroke,1)
+            local value=o.Default
+            local ctl={}
+            function ctl:Get() return value end
+            function ctl:Set(v,skip) value=v; box.Text=tostring(v); if not skip and o.Callback then o.Callback(v) end end
+            box.FocusLost:Connect(function()
+                if o.Numeric then
+                    local n=tonumber(box.Text); n=n and math.floor(n) or 0
+                    if o.Min then n=math.max(n,o.Min) end
+                    if o.Max then n=math.min(n,o.Max) end
+                    value=n; box.Text=tostring(n)
+                else value=box.Text end
+                if o.Callback then o.Callback(value) end
+            end)
+            return ctl
+        end
+
         function T:AddLabel(text)
             local f=row(page,0); f.Size=UDim2.new(1,0,0,0); f.AutomaticSize=Enum.AutomaticSize.Y; f.BackgroundTransparency=0.4
             local lbl=Instance.new("TextLabel"); lbl.BackgroundTransparency=1; lbl.Position=UDim2.fromOffset(12,0); lbl.Size=UDim2.new(1,-24,0,0)
@@ -500,6 +526,9 @@ local function slider(page,key,name,min,max)
 end
 local function drop(page,key,name,options)
     tabs[page]:AddDropdown({Name=name,Options=options,Default=config[key],Flag=key,Display=(key=="world") and worldLabel or nil,Callback=function(v) config[key]=v; if key=="world" then pendingWorld,pendingLevel=nil,nil end; save() end})
+end
+local function numinput(page,key,name,placeholder,maxv)
+    tabs[page]:AddInput({Name=name,Numeric=true,Min=0,Max=maxv,Default=config[key],Placeholder=placeholder,Callback=function(v) config[key]=v; save() end})
 end
 local function info(page,text) return tabs[page]:AddLabel(text) end
 local function button(page,text,fn) return tabs[page]:AddButton({Name=text,Callback=fn}) end
@@ -740,7 +769,7 @@ end
 -- Smart targeting: a boss (RaidKampf "RaidBoss", or any boss-named / boss-flagged model)
 -- is focused first; only when no boss is alive does it drop to the nearest mob. Scans both
 -- the normal Zombies folder and the raid RaidKampf folder.
-local smartTarget,mapMid
+local smartTarget,mapMid,pickTarget
 do
 local function isBossModel(z)
     local zt=z:GetAttribute("ZombieType")        -- e.g. Heilsaeule has ZombieType="Boss"
@@ -810,6 +839,59 @@ function mapMid(root)
         if (mid-center).Magnitude<2500 then return mid end   -- sanity clamp near the action
     end
     return center
+end
+-- Target modes. Close = nearest enemy to you. Mouse = enemy nearest your crosshair/mouse.
+local function nearestAny(root,refPos)
+    refPos=refPos or root.Position
+    local best,bestd=nil,math.huge
+    for _,src in ipairs({"RaidKampf","Zombies"}) do
+        local f=workspace:FindFirstChild(src)
+        if f then for _,z in ipairs(f:GetChildren()) do
+            if z:IsA("Model") and targetable(z) then
+                local hum=z:FindFirstChildOfClass("Humanoid")
+                local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
+                if (not hum or hum.Health>0) and p and p:IsA("BasePart") and valid(p) then
+                    local d=(p.Position-refPos).Magnitude
+                    if d<bestd then best,bestd=z,d end
+                end
+            end
+        end end
+    end
+    return best and aimPartLoose(best)
+end
+local function nearestMouse(root)
+    local cam=workspace.CurrentCamera
+    if not cam then return nil end
+    local ok,mouse=pcall(function() return game:GetService("UserInputService"):GetMouseLocation() end)
+    if not ok or not mouse then return nil end
+    local inset=game:GetService("GuiService"):GetGuiInset()
+    local mx,my=mouse.X-inset.X,mouse.Y-inset.Y
+    local best,bestd=nil,math.huge
+    for _,src in ipairs({"RaidKampf","Zombies"}) do
+        local f=workspace:FindFirstChild(src)
+        if f then for _,z in ipairs(f:GetChildren()) do
+            if z:IsA("Model") and targetable(z) then
+                local hum=z:FindFirstChildOfClass("Humanoid")
+                local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
+                if (not hum or hum.Health>0) and p and p:IsA("BasePart") and valid(p) then
+                    local sp,onScreen=cam:WorldToViewportPoint(p.Position)
+                    if onScreen and sp.Z>0 then
+                        local dx,dy=sp.X-mx,sp.Y-my
+                        local d=dx*dx+dy*dy
+                        if d<bestd then best,bestd=z,d end
+                    end
+                end
+            end
+        end end
+    end
+    return best and aimPartLoose(best)
+end
+function pickTarget(root)
+    if not root then return nil end
+    local m=config.targetmode
+    if m=="Close" then return nearestAny(root,root.Position) end
+    if m=="Mouse" then return nearestMouse(root) or nearestAny(root,root.Position) end
+    return smartTarget(root)   -- Smart (default): boss first, then mobs nearest the heart
 end
 end
 local chosen,locked,farmGoal=nil,nil,nil
@@ -996,7 +1078,7 @@ pcall(function()
         -- the raid boss, and the high perch. Silent-shot paths skip the line-of-sight
         -- precheck (the boss rig / long perch range fail it) and trust the server.
         if alive and inGame() and (on("silent") or silentShot()) then
-            local t=valid(chosen) and chosen or smartTarget(rootPart()) or (on("raidaim") and raidBossTarget()) or target(true)
+            local t=valid(chosen) and chosen or pickTarget(rootPart()) or (on("raidaim") and raidBossTarget()) or target(true)
             if cam and t and (silentShot() or visible(t)) then
                 local cf=cam.CFrame
                 cam.CFrame=CFrame.lookAt(cf.Position,t.Position)
@@ -1088,6 +1170,7 @@ config.quickKey=controls.quickKey:Get()
 toggle("Autofarm","loop","Full gameplay loop (teleport + high-perch autofarm)")
 toggle("Autofarm","retry","Auto retry on defeat")
 toggle("Autofarm","autowave","Auto wave (spam G)")
+numinput("Autofarm","stopWave","Stop at wave (0 = off)","0")
 slider("Autofarm","altitude","Farm altitude (how high)",80,600)
 slider("Autofarm","height","Hover height (no-silent fallback)",10,70)
 -- World settings
@@ -1116,6 +1199,7 @@ toggle("Autoraid","raidaim","Raid auto aim + shoot (boss only, silent)")
 toggle("Autoraid","raidfarm","Auto raid replay (Play Again on boss death)")
 info("Autoraid","Silently shoots the raid boss (no camera lock), then presses Play Again when it dies. Enter the raid yourself.")
 -- ===== Aim folder =====
+drop("Aim","targetmode","Target mode",{"Smart","Close","Mouse"})
 toggle("Aim","aim","Visible aim lock")
 toggle("Aim","silent","Silent aim (normal shot redirect)")
 toggle("Aim","nospread","No spread (Accuracy 100, no recoil)")
@@ -1518,10 +1602,31 @@ local function resetCombat()
     lastPlan=0; lastAmmo=nil; lastAmmoChange=0; rejectedPos=nil; rejectedUntil=0
     release()
 end
+-- Stop-at-wave: the user types a wave number. pastStopNoSpawn() -> stop calling new waves
+-- once we are on/after it; stopWaveHalt() -> stop shooting once that wave is cleared.
+local pastStopNoSpawn,stopWaveHalt
+do
+    local function livingZombies()
+        local n=0; local f=workspace:FindFirstChild("Zombies")
+        if f then for _,z in ipairs(f:GetChildren()) do if z:IsA("Model") then
+            local hum=z:FindFirstChildOfClass("Humanoid"); if (not hum or hum.Health>0) then n=n+1 end end end end
+        return n
+    end
+    local function sw() return tonumber(config.stopWave) or 0 end
+    local function cw() local w=workspace:GetAttribute("RundeWelle") return type(w)=="number" and w or nil end
+    function pastStopNoSpawn() local s,w=sw(),cw() return s>0 and w~=nil and w>=s end
+    function stopWaveHalt()
+        local s,w=sw(),cw()
+        if s<=0 or w==nil then return false end
+        if w>s then return true end                     -- already advanced past the stop wave
+        return w==s and livingZombies()==0              -- on the stop wave and it's cleared
+    end
+end
 local function combatTick()
     if not (active("farm") or active("shoot") or on("aim") or on("raidaim") or on("silent") or active("equip")) then
         resetCombat(); combatMessage("Idle | enable autofarm or auto shoot"); return
     end
+    if stopWaveHalt() then release(); combatMessage("Reached wave "..(tonumber(config.stopWave) or 0).." | stopped shooting"); return end
     if not inGame() or endState then resetCombat(); combatMessage("Waiting for battle"); return end
     local root,h,ch=rootPart()
     if not root then resetCombat(); combatMessage("Waiting for living character"); return end
@@ -1557,7 +1662,7 @@ local function combatTick()
             end
             if not perchAnchor then release(); combatMessage("Perch | locating map centre"); return end
             farmGoal=perchAnchor
-            local tpart=smartTarget(root)
+            local tpart=pickTarget(root)
             locked=tpart            -- may be nil between waves; the perch is still held below
             chosen=tpart
             if not chosen then release(); combatMessage("Perched | waiting for targets"); return end
@@ -1585,8 +1690,9 @@ local function combatTick()
         end
     else
         locked,farmGoal=nil,nil
-        local c=smartTarget(root)                                          -- boss first, then heart mobs
-        if not c and on("raidaim") then c=raidBossTarget() end
+        local c
+        if on("raidaim") then c=raidBossTarget() or pickTarget(root)       -- raid: boss first (silent)
+        else c=pickTarget(root) end                                        -- Smart / Close / Mouse
         if not c and on("aim") then c=target(true) or targetLoose() end
         if not c and on("silent") then c=target(true) end
         chosen=c
@@ -1631,26 +1737,30 @@ local function gongTick()
 end
 -- Auto wave: fire a G tap every 0.5s in a battle (own toggle, NOT tied to the loop).
 local lastG=0
-local VIM=game:GetService("VirtualInputManager")
--- Real OS-level key functions (same mechanism the external Reco tool uses via SendInput).
--- Virtual-key code for G is 0x47.
-local keyDown=keypress or (syn and syn.keypress) or (Input and Input.keypress)
-local keyUp=keyrelease or (syn and syn.keyrelease) or (Input and Input.keyrelease)
-local function tapG()
-    task.spawn(function()
-        if type(keyDown)=="function" and type(keyUp)=="function" then
-            pcall(keyDown,0x47); task.wait(0.03); pcall(keyUp,0x47)      -- real key, like Reco
-        else
-            pcall(function()                                            -- engine-level fallback
-                VIM:SendKeyEvent(true,Enum.KeyCode.G,false,game)
-                task.wait(0.03)
-                VIM:SendKeyEvent(false,Enum.KeyCode.G,false,game)
-            end)
-        end
-    end)
+local tapG
+do
+    local VIM=game:GetService("VirtualInputManager")
+    -- Real OS-level key functions (same mechanism the external Reco tool uses via SendInput).
+    -- Virtual-key code for G is 0x47.
+    local keyDown=keypress or (syn and syn.keypress) or (Input and Input.keypress)
+    local keyUp=keyrelease or (syn and syn.keyrelease) or (Input and Input.keyrelease)
+    function tapG()
+        task.spawn(function()
+            if type(keyDown)=="function" and type(keyUp)=="function" then
+                pcall(keyDown,0x47); task.wait(0.03); pcall(keyUp,0x47)      -- real key, like Reco
+            else
+                pcall(function()                                            -- engine-level fallback
+                    VIM:SendKeyEvent(true,Enum.KeyCode.G,false,game)
+                    task.wait(0.03)
+                    VIM:SendKeyEvent(false,Enum.KeyCode.G,false,game)
+                end)
+            end
+        end)
+    end
 end
 local function gTick()
     if not on("autowave") or menuVisible() then return end
+    if pastStopNoSpawn() then return end   -- stop calling new waves at the chosen wave
     if os.clock()-lastG<0.5 then return end
     lastG=os.clock()
     -- Fire the wave gong remote directly. This is a network call, so it keeps working
