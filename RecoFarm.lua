@@ -740,35 +740,42 @@ end
 -- Smart targeting: a boss (RaidKampf "RaidBoss", or any boss-named / boss-flagged model)
 -- is focused first; only when no boss is alive does it drop to the nearest mob. Scans both
 -- the normal Zombies folder and the raid RaidKampf folder.
-local smartTarget
+local smartTarget,mapMid
 do
 local function isBossModel(z)
     if string.find(string.lower(z.Name),"boss",1,true) then return true end
     return z:GetAttribute("Boss")==true
 end
--- The "heart" (the base you defend). Auto-detected by name; if detection misses, set
--- HEART_NAME to the exact instance name and it will use that.
-local HEART_NAME=""
-local heartKeys={"herz","heart","schloss","burg","castle","kern","core","nexus","basis","base","turm","tower"}
-local function looksHeart(nm)
-    nm=string.lower(nm)
-    if HEART_NAME~="" then return nm==string.lower(HEART_NAME) end
-    for _,k in ipairs(heartKeys) do if string.find(nm,k,1,true) then return true end end
-    return false
-end
-local heartCache=nil
-local function heartPos()
-    if heartCache and heartCache.Parent then return heartCache.Position end
-    heartCache=nil
-    for _,c in ipairs(workspace:GetChildren()) do
-        if looksHeart(c.Name) then
-            if c:IsA("BasePart") then heartCache=c
-            elseif c:IsA("Model") then heartCache=c.PrimaryPart or c:FindFirstChildWhichIsA("BasePart")
-            elseif c:IsA("Folder") then heartCache=c:FindFirstChildWhichIsA("BasePart") end
-            if heartCache then break end
-        end
+-- The base you defend lives at  <active world>/Marker/Kern  (a Part under a "Marker" folder;
+-- the world folder is Welt1..N, so it is located by structure, not a fixed path). The same
+-- Marker folder holds Zombie_Spawn, which with the Kern gives the true middle of the path.
+local markerCache,scanNext=nil,0
+local function findMarker()
+    if markerCache and markerCache.Parent then return markerCache end
+    markerCache=nil
+    if os.clock()<scanNext then return nil end   -- throttle full scans when not found
+    scanNext=os.clock()+1
+    for _,o in ipairs(workspace:GetDescendants()) do
+        if o:IsA("Folder") and o.Name=="Marker" and o:FindFirstChild("Kern") then markerCache=o; break end
     end
-    return heartCache and heartCache.Position
+    return markerCache
+end
+local function heartPart()
+    local m=findMarker()
+    local k=m and m:FindFirstChild("Kern")
+    return (k and k:IsA("BasePart")) and k or nil
+end
+local function heartPos()
+    local k=heartPart()
+    return k and k.Position
+end
+local function avgPos(folder)
+    if not folder then return nil end
+    local sum,n=Vector3.zero,0
+    for _,p in ipairs(folder:GetDescendants()) do
+        if p:IsA("BasePart") then sum=sum+p.Position; n=n+1 end
+    end
+    return n>0 and sum/n or nil
 end
 local function nearestModel(root,wantBoss,refPos)
     refPos=refPos or root.Position
@@ -788,14 +795,24 @@ local function nearestModel(root,wantBoss,refPos)
     end
     return best and aimPartLoose(best)
 end
--- Boss first (whoever is nearest you); once no boss is alive, the mobs CLOSEST TO THE
--- HEART are shot first (the ones about to leak), falling back to nearest-to-you if the
--- heart can't be located.
+-- Boss first (whoever is nearest you); once no boss is alive, the mobs CLOSEST TO THE HEART
+-- (the Kern) are shot first — the ones about to leak. Falls back to nearest-to-you only if
+-- the Kern can't be found.
 function smartTarget(root)
     if not root then return nil end
     local boss=nearestModel(root,true)
     if boss then return boss end
     return nearestModel(root,false,heartPos())
+end
+-- Middle of the map = midpoint between the Kern and the zombie spawn (i.e. mid-path), so the
+-- perch sits over the lane, not at the spawn end. Falls back to the arena ground / enemy centre.
+function mapMid(root)
+    local m=findMarker()
+    local heart=heartPos()
+    local spawn=avgPos(m and m:FindFirstChild("Zombie_Spawn"))
+    if heart and spawn then return (heart+spawn)/2 end
+    if heart then return heart end
+    return mapGeoCenter() or mapCenter(root)
 end
 end
 local chosen,locked,farmGoal=nil,nil,nil
@@ -1462,13 +1479,14 @@ local function combatTick()
             -- aim deliver the shots (boss first, then mobs nearest the heart). Anchor is cached
             -- so it never re-jumps; it only recomputes on a new battle or an altitude change.
             if not perchAnchor or perchAnchorAlt~=config.altitude then
-                local geo=mapGeoCenter()            -- true map middle (X,Z)
-                local center=mapCenter(root)        -- enemy centroid, used for a sensible height
-                local cx=(geo and geo.X) or (center and center.X) or root.Position.X
-                local cz=(geo and geo.Z) or (center and center.Z) or root.Position.Z
-                local cy=(center and center.Y) or (geo and geo.Y) or root.Position.Y
-                perchAnchor=Vector3.new(cx,cy+math.clamp(config.altitude,80,600),cz)
-                perchAnchorAlt=config.altitude
+                local mid=mapMid(root)              -- middle of the lane (Kern <-> zombie spawn)
+                if mid then
+                    local center=mapCenter(root)    -- raise height to clear the tallest enemies
+                    local baseY=mid.Y
+                    if center and center.Y>baseY then baseY=center.Y end
+                    perchAnchor=Vector3.new(mid.X,baseY+math.clamp(config.altitude,80,600),mid.Z)
+                    perchAnchorAlt=config.altitude
+                end
             end
             if not perchAnchor then release(); combatMessage("Perch | locating map centre"); return end
             farmGoal=perchAnchor
