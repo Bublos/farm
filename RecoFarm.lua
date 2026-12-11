@@ -94,6 +94,7 @@ if not continued then
 end
 -- Auto execute + restore configs is ON by default, so settings resume after teleports.
 if enabled.autoExecute==nil then enabled.autoExecute=true end
+if enabled.tpshot==nil then enabled.tpshot=true end   -- teleport shots to target by default
 local function snapshot()
     return Http:JSONEncode({config=config,enabled=enabled})
 end
@@ -1087,7 +1088,19 @@ pcall(function()
             if t then
                 local a1,a2,a3,a4,a5,a6=...
                 if typeof(a3)=="CFrame" then
-                    return old(self,a1,a2,CFrame.lookAt(a3.Position,t.Position),a4,a5,a6)
+                    local tp=t.Position
+                    local aim
+                    if on("tpshot") then
+                        -- Teleport the shot origin to just in front of the target: the ray
+                        -- travels ~0 studs, so it lands dead-centre with no spread miss and
+                        -- no wall can block it.
+                        local dir=tp-a3.Position
+                        dir=(dir.Magnitude>1) and dir.Unit or a3.LookVector
+                        aim=CFrame.lookAt(tp-dir*4,tp)
+                    else
+                        aim=CFrame.lookAt(a3.Position,tp)
+                    end
+                    return old(self,a1,a2,aim,a4,a5,a6)
                 end
             end
         end
@@ -1206,6 +1219,7 @@ drop("Aim","targetmode","Target mode",{"Smart","Close","Mouse"})
 toggle("Aim","aim","Visible aim lock")
 toggle("Aim","silent","Silent aim (normal shot redirect)")
 toggle("Aim","nospread","No spread (Accuracy 100, no recoil)")
+toggle("Aim","tpshot","Teleport shots to target (through walls/range)")
 slider("Aim","firerate","Fire rate boost %",100,135)
 info("Aim",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
 -- ===== Movement folder =====
