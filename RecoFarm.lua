@@ -977,10 +977,18 @@ task.spawn(function()
     end
 end)
 local originalShoot=nil
+local originalRecoil=nil
 local controller=nil
 pcall(function()
     controller=require(RS:WaitForChild("Blaster",5):WaitForChild("Scripts",5):WaitForChild("BlasterController",5))
     if type(controller.shoot)~="function" then return end
+    if type(controller.recoil)=="function" then
+        originalRecoil=controller.recoil
+        controller.recoil=function(self,...)
+            if on("nospread") then return end   -- no camera kick when pinpoint accuracy is on
+            return originalRecoil(self,...)
+        end
+    end
     originalShoot=controller.shoot
     controller.shoot=function(self,...)
         local cam=workspace.CurrentCamera
@@ -1022,26 +1030,34 @@ end)
 -- honours up to ~135% (anything above is client-visual), so the slider is capped there.
 do
     local plr=game:GetService("Players").LocalPlayer
-    local baseROF=setmetatable({},{__mode="k"})
+    local base=setmetatable({},{__mode="k"})   -- base[tool][attr] = original value
     local function blasterTool()
         local function scan(c) if c then for _,t in ipairs(c:GetChildren()) do
             if t:IsA("Tool") and t:GetAttribute("rateOfFire")~=nil then return t end end end end
         return scan(plr.Character) or scan(plr:FindFirstChild("Backpack"))
     end
+    local function remember(t,name)            -- cache (once) and return the weapon's own value
+        base[t]=base[t] or {}
+        if base[t][name]==nil then base[t][name]=t:GetAttribute(name) end
+        return base[t][name]
+    end
+    local function setAttr(t,name,v) if t:GetAttribute(name)~=v then pcall(function() t:SetAttribute(name,v) end) end end
     task.spawn(function()
         while task.wait(0.1) do
             local t=uiReady and blasterTool()
             if t then
-                local cur=t:GetAttribute("rateOfFire")
-                if cur and cur>0 then
+                -- Fire rate: scale rateOfFire up to the 135% the server will honour.
+                local rof=remember(t,"rateOfFire")
+                if rof and rof>0 then
                     local factor=math.clamp((tonumber(config.firerate) or 100)/100,1,1.35)
-                    if factor<=1.0001 then
-                        if baseROF[t] then pcall(function() t:SetAttribute("rateOfFire",baseROF[t]) end) end
-                    else
-                        baseROF[t]=baseROF[t] or cur
-                        local want=baseROF[t]*factor
-                        if math.abs(cur-want)>0.01 then pcall(function() t:SetAttribute("rateOfFire",want) end) end
-                    end
+                    setAttr(t,"rateOfFire", (factor<=1.0001) and rof or rof*factor)
+                end
+                -- No spread / full accuracy: zero the scatter (Accuracy stat -> 100) and the
+                -- camera-kick range; restore the weapon's own values when turned off.
+                local ns=on("nospread")
+                for _,name in ipairs({"spread","recoilMin","recoilMax"}) do
+                    local orig=remember(t,name)
+                    if orig~=nil then setAttr(t,name, ns and 0 or orig) end
                 end
             end
         end
@@ -1095,7 +1111,7 @@ info("Autoraid","Silently shoots the raid boss (no camera lock), then presses Pl
 -- ===== Aim folder =====
 toggle("Aim","aim","Visible aim lock")
 toggle("Aim","silent","Silent aim (normal shot redirect)")
-toggle("Aim","nospread","No spread (pinpoint accuracy)")
+toggle("Aim","nospread","No spread (Accuracy 100, no recoil)")
 slider("Aim","firerate","Fire rate boost %",100,135)
 info("Aim",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
 -- ===== Movement folder =====
@@ -1682,6 +1698,7 @@ local function shutdown()
     if not alive then return end
     alive=false; release(); clearFlight(); restoreSpeed(); restoreNoclip(); Run:UnbindFromRenderStep(renderName)
     if controller and originalShoot then pcall(function() controller.shoot=originalShoot end) end
+    if controller and originalRecoil then pcall(function() controller.recoil=originalRecoil end) end
     for _,c in ipairs(connections) do pcall(c.Disconnect,c) end
 end
 env[ID]=shutdown
