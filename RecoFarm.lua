@@ -689,8 +689,10 @@ local function raidBossTarget()
     return aimPartLoose(best)
 end
 -- Centre of the current battle area (average of living enemies), cached between waves.
+local mapCenter
+do
 local lastCenter=nil
-local function mapCenter(root)
+function mapCenter(root)
     local sum,count=Vector3.zero,0
     for _,src in ipairs({"Zombies","RaidKampf"}) do
         local f=workspace:FindFirstChild(src)
@@ -705,15 +707,78 @@ local function mapCenter(root)
     lastCenter=sum/count
     return lastCenter
 end
+end
 -- Shot-delivery decision. The map-centre perch and the raid boss are hit by silent aim
 -- (shot redirect) with NO visible camera lock, when the client supports it.
 local silentAvailable=false
 local function silentShot()
     if not silentAvailable then return false end
-    if farmEngaged() then return on("perch") end
+    if farmEngaged() then return true end
     return on("raidaim")
 end
+-- Smart targeting: a boss (RaidKampf "RaidBoss", or any boss-named / boss-flagged model)
+-- is focused first; only when no boss is alive does it drop to the nearest mob. Scans both
+-- the normal Zombies folder and the raid RaidKampf folder.
+local smartTarget
+do
+local function isBossModel(z)
+    if string.find(string.lower(z.Name),"boss",1,true) then return true end
+    return z:GetAttribute("Boss")==true
+end
+-- The "heart" (the base you defend). Auto-detected by name; if detection misses, set
+-- HEART_NAME to the exact instance name and it will use that.
+local HEART_NAME=""
+local heartKeys={"herz","heart","schloss","burg","castle","kern","core","nexus","basis","base","turm","tower"}
+local function looksHeart(nm)
+    nm=string.lower(nm)
+    if HEART_NAME~="" then return nm==string.lower(HEART_NAME) end
+    for _,k in ipairs(heartKeys) do if string.find(nm,k,1,true) then return true end end
+    return false
+end
+local heartCache=nil
+local function heartPos()
+    if heartCache and heartCache.Parent then return heartCache.Position end
+    heartCache=nil
+    for _,c in ipairs(workspace:GetChildren()) do
+        if looksHeart(c.Name) then
+            if c:IsA("BasePart") then heartCache=c
+            elseif c:IsA("Model") then heartCache=c.PrimaryPart or c:FindFirstChildWhichIsA("BasePart")
+            elseif c:IsA("Folder") then heartCache=c:FindFirstChildWhichIsA("BasePart") end
+            if heartCache then break end
+        end
+    end
+    return heartCache and heartCache.Position
+end
+local function nearestModel(root,wantBoss,refPos)
+    refPos=refPos or root.Position
+    local best,bestd=nil,math.huge
+    for _,src in ipairs({"RaidKampf","Zombies"}) do
+        local f=workspace:FindFirstChild(src)
+        if f then for _,z in ipairs(f:GetChildren()) do
+            if z:IsA("Model") and (isBossModel(z)==wantBoss) then
+                local hum=z:FindFirstChildOfClass("Humanoid")
+                local p=z:FindFirstChild("HumanoidRootPart") or z.PrimaryPart or z:FindFirstChild("Head")
+                if (not hum or hum.Health>0) and p and p:IsA("BasePart") and valid(p) then
+                    local d=(p.Position-refPos).Magnitude
+                    if d<bestd then best,bestd=z,d end
+                end
+            end
+        end end
+    end
+    return best and aimPartLoose(best)
+end
+-- Boss first (whoever is nearest you); once no boss is alive, the mobs CLOSEST TO THE
+-- HEART are shot first (the ones about to leak), falling back to nearest-to-you if the
+-- heart can't be located.
+function smartTarget(root)
+    if not root then return nil end
+    local boss=nearestModel(root,true)
+    if boss then return boss end
+    return nearestModel(root,false,heartPos())
+end
+end
 local chosen,locked,farmGoal=nil,nil,nil
+local perchAnchor,perchAnchorAlt=nil,nil   -- fixed perch spot, computed once per battle
 local lastPlan=0
 local rejectedPos,rejectedUntil=nil,0
 local function positionAllowed(pos)
@@ -804,9 +869,10 @@ local function movementTick()
         if speedHumanoid~=h then restoreSpeed(); speedHumanoid=h; speedOriginal=h.WalkSpeed end
         h.WalkSpeed=config.speed
     elseif speedHumanoid then restoreSpeed() end
-    if farmEngaged() and inGame() and not endState and valid(locked) and farmGoal then
+    local perching=farmEngaged() and silentAvailable and farmGoal~=nil
+    if farmEngaged() and inGame() and not endState and farmGoal and (valid(locked) or perching) then
         local pos=farmGoal
-        local flat=Vector3.new(locked.Position.X,pos.Y,locked.Position.Z)
+        local flat=valid(locked) and Vector3.new(locked.Position.X,pos.Y,locked.Position.Z) or (pos+Vector3.new(0,0,-1))
         if (root.Position-pos).Magnitude>2 then
             if not clearAt(pos,root,root.Parent) then rejectedPos,rejectedUntil=pos,os.clock()+5; farmGoal=nil; locked=nil; chosen=nil; clearFlight(); return end
             root.CFrame=(flat-pos).Magnitude>.1 and CFrame.lookAt(pos,flat) or CFrame.new(pos)
@@ -887,7 +953,7 @@ pcall(function()
         -- the raid boss, and the high perch. Silent-shot paths skip the line-of-sight
         -- precheck (the boss rig / long perch range fail it) and trust the server.
         if alive and inGame() and (on("silent") or silentShot()) then
-            local t=valid(chosen) and chosen or (on("raidaim") and raidBossTarget()) or target(true)
+            local t=valid(chosen) and chosen or smartTarget(rootPart()) or (on("raidaim") and raidBossTarget()) or target(true)
             if cam and t and (silentShot() or visible(t)) then
                 local cf=cam.CFrame
                 cam.CFrame=CFrame.lookAt(cf.Position,t.Position)
@@ -916,12 +982,11 @@ end)
 controls.quickKey=tabAutofarm:AddKeybind({Name="Quick farm toggle key",Default=config.quickKey or "T",Callback=function(k) config.quickKey=k; save() end})
 config.quickKey=controls.quickKey:Get()
 -- Controlled by the Quick farm key (T), shown directly under it:
-toggle("Autofarm","loop","Full gameplay loop (teleport + hover autofarm)")
+toggle("Autofarm","loop","Full gameplay loop (teleport + high-perch autofarm)")
 toggle("Autofarm","retry","Auto retry on defeat")
 toggle("Autofarm","autowave","Auto wave (spam G)")
-slider("Autofarm","height","Hover height",10,70)
-toggle("Autofarm","perch","Map-center high perch (needs silent aim)")
-slider("Autofarm","altitude","Perch altitude",80,600)
+slider("Autofarm","altitude","Farm altitude (how high)",80,600)
+slider("Autofarm","height","Hover height (no-silent fallback)",10,70)
 -- World settings
 info("Autofarm","—  World settings  —")
 drop("Autofarm","world","Starting world",{"Welt1","Welt2","Welt3","Welt4","Welt5","Welt6","Welt7","Welt8"})
@@ -1344,6 +1409,7 @@ local lastAmmo,lastAmmoChange=nil,0
 local function combatMessage(message) combatStatus:Set(message) end
 local function resetCombat()
     chosen,locked,farmGoal=nil,nil,nil
+    perchAnchor,perchAnchorAlt=nil,nil   -- recompute the perch spot for the next battle
     lastPlan=0; lastAmmo=nil; lastAmmoChange=0; rejectedPos=nil; rejectedUntil=0
     release()
 end
@@ -1370,18 +1436,25 @@ local function combatTick()
     local cam=workspace.CurrentCamera
     if not cam then release(); combatMessage("Waiting for camera"); return end
     if farmEngaged() then
-        if on("perch") and silentAvailable then
-            -- Map-centre high perch: hold position way up, let silent aim deliver the shots.
-            local center=mapCenter(root)
-            local tpart=(on("raidaim") and raidBossTarget()) or targetLoose()
-            if not center or not tpart then
-                release(); locked,farmGoal,chosen=nil,nil,nil
-                combatMessage("Perch | waiting for enemies"); return
+        if silentAvailable then
+            -- Autofarm: teleport to the map-centre high perch ONCE, hold there, and let silent
+            -- aim deliver the shots (boss first, then mobs nearest the heart). Anchor is cached
+            -- so it never re-jumps; it only recomputes on a new battle or an altitude change.
+            if not perchAnchor or perchAnchorAlt~=config.altitude then
+                local center=mapCenter(root)
+                if center then
+                    perchAnchor=Vector3.new(center.X,center.Y+math.clamp(config.altitude,80,600),center.Z)
+                    perchAnchorAlt=config.altitude
+                end
             end
-            locked=tpart
-            farmGoal=Vector3.new(center.X,center.Y+math.clamp(config.altitude,80,600),center.Z)
+            if not perchAnchor then release(); combatMessage("Perch | waiting for enemies to anchor"); return end
+            farmGoal=perchAnchor
+            local tpart=smartTarget(root)
+            locked=tpart            -- may be nil between waves; the perch is still held below
             chosen=tpart
+            if not chosen then release(); combatMessage("Perched | waiting for targets"); return end
         else
+            -- Fallback only when this client has no silent aim: old hover-near-mob farming.
             if not valid(locked) or not farmGoal or os.clock()-lastPlan>.01 then
                 lastPlan=os.clock()
                 locked,farmGoal,chosen=selectFarm(root,ch,tool)
@@ -1404,9 +1477,9 @@ local function combatTick()
         end
     else
         locked,farmGoal=nil,nil
-        local c=nil
-        if on("raidaim") then c=raidBossTarget() end                       -- raid: boss only
-        if not c and on("aim") then c=target(true) or targetLoose() end    -- normal enemies
+        local c=smartTarget(root)                                          -- boss first, then heart mobs
+        if not c and on("raidaim") then c=raidBossTarget() end
+        if not c and on("aim") then c=target(true) or targetLoose() end
         if not c and on("silent") then c=target(true) end
         chosen=c
     end
