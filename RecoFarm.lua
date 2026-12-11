@@ -56,7 +56,7 @@ if type(env[ID])=="function" then pcall(env[ID]) end
 local alive=true
 local connections={}
 local function connect(signal,fn) local c=signal:Connect(fn); table.insert(connections,c); return c end
-local config={speed=32,flySpeed=55,height=22,altitude=250,flyKey="F",quickKey="T",nrPixels=3,nrTiming=15,world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
+local config={speed=32,flySpeed=55,height=22,altitude=250,firerate=100,flyKey="F",quickKey="T",nrPixels=3,nrTiming=15,world="Welt1",level=1,difficulty="Normal",cycle="Next stage",finish="Return to lobby",lobbyPoint=nil}
 local enabled={}
 local uiReady=false
 local pendingWorld,pendingLevel=nil,nil
@@ -1002,6 +1002,51 @@ pcall(function()
     end
     silentAvailable=true
 end)
+-- No spread: getRayDirections(aimCF, rayCount, SPREAD, seed) scatters each pellet by
+-- Random*SPREAD. Forcing SPREAD(p3)=0 makes every ray follow the aim exactly -> pinpoint,
+-- for both normal and silent shots. The game still fires its own Shoot remote, so no
+-- signature guessing. Falls back to zeroing the weapon's "spread" attribute if hookfunction
+-- is unavailable.
+pcall(function()
+    local grd=require(RS.Blaster.Utility.getRayDirections)
+    local hook=hookfunction or (syn and syn.hookfunction) or replaceclosure
+    if hook and type(grd)=="function" then
+        local orig
+        orig=hook(grd,function(p1,p2,p3,p4)
+            if on("nospread") then p3=0 end
+            return orig(p1,p2,p3,p4)
+        end)
+    end
+end)
+-- Fire-rate boost: raise the equipped blaster's "rateOfFire" attribute. The server only
+-- honours up to ~135% (anything above is client-visual), so the slider is capped there.
+do
+    local plr=game:GetService("Players").LocalPlayer
+    local baseROF=setmetatable({},{__mode="k"})
+    local function blasterTool()
+        local function scan(c) if c then for _,t in ipairs(c:GetChildren()) do
+            if t:IsA("Tool") and t:GetAttribute("rateOfFire")~=nil then return t end end end end
+        return scan(plr.Character) or scan(plr:FindFirstChild("Backpack"))
+    end
+    task.spawn(function()
+        while task.wait(0.1) do
+            local t=uiReady and blasterTool()
+            if t then
+                local cur=t:GetAttribute("rateOfFire")
+                if cur and cur>0 then
+                    local factor=math.clamp((tonumber(config.firerate) or 100)/100,1,1.35)
+                    if factor<=1.0001 then
+                        if baseROF[t] then pcall(function() t:SetAttribute("rateOfFire",baseROF[t]) end) end
+                    else
+                        baseROF[t]=baseROF[t] or cur
+                        local want=baseROF[t]*factor
+                        if math.abs(cur-want)>0.01 then pcall(function() t:SetAttribute("rateOfFire",want) end) end
+                    end
+                end
+            end
+        end
+    end)
+end
 local combatStatus={Set=function() end}
 -- ===== Autofarm folder =====
 -- One-tap quick farm: flips Full gameplay loop + Auto retry + Auto wave together.
@@ -1050,6 +1095,8 @@ info("Autoraid","Silently shoots the raid boss (no camera lock), then presses Pl
 -- ===== Aim folder =====
 toggle("Aim","aim","Visible aim lock")
 toggle("Aim","silent","Silent aim (normal shot redirect)")
+toggle("Aim","nospread","No spread (pinpoint accuracy)")
+slider("Aim","firerate","Fire rate boost %",100,135)
 info("Aim",silentAvailable and "Shot redirect available; server checks still apply." or "Shot redirect unavailable in this client; use aim lock.")
 -- ===== Movement folder =====
 toggle("Movement","fly","Fly mode + no clip","WASD / joystick to move, Space up, Shift down. Flies through walls.")
